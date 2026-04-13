@@ -1,10 +1,11 @@
 import {
-  DEFAULT_GIT_TEXT_GENERATION_MODEL,
+  type ClaudeModelOptions,
+  type CodexModelOptions,
   DEFAULT_GIT_TEXT_GENERATION_MODEL_BY_PROVIDER,
-  defaultInstanceIdForDriver,
+  type GeminiModelOptions,
   type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
+  type ProviderKind,
+  type ProviderModelOptions,
   type ServerProvider,
 } from "@t3tools/contracts";
 import {
@@ -75,16 +76,29 @@ export interface AppModelOption {
   isCustom: boolean;
 }
 
-function toAppModelOption(model: ServerProvider["models"][number]): AppModelOption {
-  const option: AppModelOption = {
-    slug: model.slug,
-    name: model.name,
-    isCustom: model.isCustom,
-  };
-  if (model.shortName) option.shortName = model.shortName;
-  if (model.subProvider) option.subProvider = model.subProvider;
-  return option;
-}
+const PROVIDER_CUSTOM_MODEL_CONFIG: Record<ProviderKind, ProviderCustomModelConfig> = {
+  codex: {
+    provider: "codex",
+    title: "Codex",
+    description: "Save additional Codex model slugs for the picker and `/model` command.",
+    placeholder: "your-codex-model-slug",
+    example: "gpt-6.7-codex-ultra-preview",
+  },
+  claudeAgent: {
+    provider: "claudeAgent",
+    title: "Claude",
+    description: "Save additional Claude model slugs for the picker and `/model` command.",
+    placeholder: "your-claude-model-slug",
+    example: "claude-sonnet-5-0",
+  },
+  gemini: {
+    provider: "gemini",
+    title: "Gemini",
+    description: "Save additional Gemini model ids for the picker and `/model` command.",
+    placeholder: "your-gemini-model-id",
+    example: "gemini-model-id-from-cli",
+  },
+};
 
 function readInstanceModelPreferences(
   settings: UnifiedSettings,
@@ -110,6 +124,33 @@ function applyInstanceModelPreferences(
     options.filter((option) => option.isCustom || !hiddenModels.has(option.slug)),
     { modelOrder: preferences.modelOrder },
   );
+}
+
+export function buildModelSelection(input: {
+  provider: ProviderKind;
+  model: string;
+  options?: ProviderModelOptions[ProviderKind];
+}): ModelSelection {
+  switch (input.provider) {
+    case "codex":
+      return {
+        provider: "codex",
+        model: input.model,
+        ...(input.options ? { options: input.options as CodexModelOptions } : {}),
+      };
+    case "claudeAgent":
+      return {
+        provider: "claudeAgent",
+        model: input.model,
+        ...(input.options ? { options: input.options as ClaudeModelOptions } : {}),
+      };
+    case "gemini":
+      return {
+        provider: "gemini",
+        model: input.model,
+        ...(input.options ? { options: input.options as GeminiModelOptions } : {}),
+      };
+  }
 }
 
 export function normalizeCustomModelSlugs(
@@ -236,37 +277,29 @@ export function resolveAppModelSelectionForInstance(
   instanceId: ProviderInstanceId,
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
-  selectedModel: string | null | undefined,
-): string | null {
-  const entry = deriveProviderInstanceEntries(providers).find(
-    (candidate) => candidate.instanceId === instanceId,
-  );
-  if (!entry) return null;
-  const options = getAppModelOptionsForInstance(settings, entry);
-  return (
-    resolveSelectableModel(entry.driverKind, selectedModel, options) ??
-    options[0]?.slug ??
-    entry.models[0]?.slug ??
-    null
-  );
-}
-
-/**
- * Instance-keyed model options map. Each configured instance gets its own
- * option list so the model picker can show the same driver's built-in and
- * custom instances side by side without collapsing them.
- */
-export function getCustomModelOptionsByInstance(
-  settings: UnifiedSettings,
-  providers: ReadonlyArray<ServerProvider>,
-  _selectedInstanceId?: ProviderInstanceId | null,
-  _selectedModel?: string | null,
-): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> {
-  const out = new Map<ProviderInstanceId, ReadonlyArray<ModelEsque>>();
-  for (const entry of deriveProviderInstanceEntries(providers)) {
-    out.set(entry.instanceId, getAppModelOptionsForInstance(settings, entry));
-  }
-  return out;
+  selectedProvider?: ProviderKind | null,
+  selectedModel?: string | null,
+): Record<ProviderKind, ReadonlyArray<{ slug: string; name: string }>> {
+  return {
+    codex: getAppModelOptions(
+      settings,
+      providers,
+      "codex",
+      selectedProvider === "codex" ? selectedModel : undefined,
+    ),
+    claudeAgent: getAppModelOptions(
+      settings,
+      providers,
+      "claudeAgent",
+      selectedProvider === "claudeAgent" ? selectedModel : undefined,
+    ),
+    gemini: getAppModelOptions(
+      settings,
+      providers,
+      "gemini",
+      selectedProvider === "gemini" ? selectedModel : undefined,
+    ),
+  };
 }
 
 export function resolveAppModelSelectionState(
@@ -321,5 +354,9 @@ export function resolveAppModelSelectionState(
     modelOptions: keptSelectedProvider ? selection.options : undefined,
   });
 
-  return createModelSelection(defaultInstanceIdForDriver(provider), model, modelOptionsForDispatch);
+  return buildModelSelection({
+    provider,
+    model,
+    ...(modelOptionsForDispatch ? { options: modelOptionsForDispatch } : {}),
+  });
 }

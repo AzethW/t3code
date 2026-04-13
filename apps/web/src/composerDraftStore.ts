@@ -3,6 +3,8 @@ import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
   type EnvironmentId,
+  type GeminiThinkingBudget,
+  type GeminiThinkingLevel,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
@@ -29,7 +31,7 @@ import { DeepMutable } from "effect/Types";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { useMemo } from "react";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
-import { resolveAppModelSelection, resolveAppModelSelectionForInstance } from "./modelSelection";
+import { buildModelSelection, resolveAppModelSelection } from "./modelSelection";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type ChatImageAttachment } from "./types";
 import {
   type TerminalContextDraft,
@@ -575,8 +577,8 @@ function shouldRemoveDraft(draft: ComposerThreadDraftState): boolean {
   );
 }
 
-function normalizeProviderDriverKind(value: unknown): ProviderDriverKind | null {
-  return isProviderDriverKind(value) ? value : null;
+function normalizeProviderKind(value: unknown): ProviderKind | null {
+  return value === "codex" || value === "claudeAgent" || value === "gemini" ? value : null;
 }
 
 /**
@@ -653,38 +655,101 @@ function normalizeProviderModelOptions(
   legacy?: LegacyCodexFields,
 ): ProviderOptionSelectionsByProvider | null {
   const candidate = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-  const result: ProviderOptionSelectionsByProvider = {};
-  for (const providerKey of ["codex", "claudeAgent", "cursor", "opencode"] as const) {
-    const selections = coerceProviderOptionSelections(candidate?.[providerKey]);
-    if (selections) {
-      result[providerKey] = selections;
-    }
-  }
+  const codexCandidate =
+    candidate?.codex && typeof candidate.codex === "object"
+      ? (candidate.codex as Record<string, unknown>)
+      : null;
+  const claudeCandidate =
+    candidate?.claudeAgent && typeof candidate.claudeAgent === "object"
+      ? (candidate.claudeAgent as Record<string, unknown>)
+      : null;
+  const geminiCandidate =
+    candidate?.gemini && typeof candidate.gemini === "object"
+      ? (candidate.gemini as Record<string, unknown>)
+      : null;
 
-  // Recover legacy codex fields that lived outside modelOptions.
-  if (provider === "codex" && legacy) {
-    const codexExtras: ProviderOptionSelection[] = [];
-    if (typeof legacy.effort === "string" && legacy.effort.length > 0) {
-      codexExtras.push({ id: "reasoningEffort", value: legacy.effort });
-    }
-    const fastMode =
-      legacy.codexFastMode === true ||
-      (typeof legacy.serviceTier === "string" && legacy.serviceTier === "fast");
-    if (fastMode) {
-      codexExtras.push({ id: "fastMode", value: true });
-    }
-    if (codexExtras.length > 0) {
-      const existing = result.codex ?? [];
-      const existingIds = new Set(existing.map((entry) => entry.id));
-      const merged = [...existing];
-      for (const extra of codexExtras) {
-        if (!existingIds.has(extra.id)) merged.push(extra);
-      }
-      result.codex = merged;
-    }
-  }
+  const codexReasoningEffort = Schema.is(CodexReasoningEffort)(codexCandidate?.reasoningEffort)
+    ? codexCandidate.reasoningEffort
+    : provider === "codex"
+      ? Schema.is(CodexReasoningEffort)(legacy?.effort)
+        ? legacy.effort
+        : undefined
+      : undefined;
+  const codexFastMode =
+    codexCandidate?.fastMode === true
+      ? true
+      : codexCandidate?.fastMode === false
+        ? false
+        : (provider === "codex" && legacy?.codexFastMode === true) ||
+            (typeof legacy?.serviceTier === "string" && legacy.serviceTier === "fast")
+          ? true
+          : undefined;
+  const codex =
+    codexReasoningEffort !== undefined || codexFastMode !== undefined
+      ? {
+          ...(codexReasoningEffort !== undefined ? { reasoningEffort: codexReasoningEffort } : {}),
+          ...(codexFastMode !== undefined ? { fastMode: codexFastMode } : {}),
+        }
+      : undefined;
 
-  return Object.keys(result).length > 0 ? result : null;
+  const claudeThinking =
+    claudeCandidate?.thinking === true
+      ? true
+      : claudeCandidate?.thinking === false
+        ? false
+        : undefined;
+  const claudeEffort = Schema.is(ClaudeAgentEffort)(claudeCandidate?.effort)
+    ? claudeCandidate.effort
+    : undefined;
+  const claudeFastMode =
+    claudeCandidate?.fastMode === true
+      ? true
+      : claudeCandidate?.fastMode === false
+        ? false
+        : undefined;
+  const claudeContextWindow =
+    typeof claudeCandidate?.contextWindow === "string" && claudeCandidate.contextWindow.length > 0
+      ? claudeCandidate.contextWindow
+      : undefined;
+  const claude =
+    claudeThinking !== undefined ||
+    claudeEffort !== undefined ||
+    claudeFastMode !== undefined ||
+    claudeContextWindow !== undefined
+      ? {
+          ...(claudeThinking !== undefined ? { thinking: claudeThinking } : {}),
+          ...(claudeEffort !== undefined ? { effort: claudeEffort } : {}),
+          ...(claudeFastMode !== undefined ? { fastMode: claudeFastMode } : {}),
+          ...(claudeContextWindow !== undefined ? { contextWindow: claudeContextWindow } : {}),
+        }
+      : undefined;
+
+  const geminiThinkingLevel: GeminiThinkingLevel | undefined =
+    geminiCandidate?.thinkingLevel === "LOW" || geminiCandidate?.thinkingLevel === "HIGH"
+      ? geminiCandidate.thinkingLevel
+      : undefined;
+  const geminiThinkingBudget: GeminiThinkingBudget | undefined =
+    geminiCandidate?.thinkingBudget === -1 ||
+    geminiCandidate?.thinkingBudget === 0 ||
+    geminiCandidate?.thinkingBudget === 512
+      ? geminiCandidate.thinkingBudget
+      : undefined;
+  const gemini =
+    geminiThinkingLevel !== undefined || geminiThinkingBudget !== undefined
+      ? {
+          ...(geminiThinkingLevel !== undefined ? { thinkingLevel: geminiThinkingLevel } : {}),
+          ...(geminiThinkingBudget !== undefined ? { thinkingBudget: geminiThinkingBudget } : {}),
+        }
+      : undefined;
+
+  if (!codex && !claude && !gemini) {
+    return null;
+  }
+  return {
+    ...(codex ? { codex } : {}),
+    ...(claude ? { claudeAgent: claude } : {}),
+    ...(gemini ? { gemini } : {}),
+  };
 }
 
 // Returns a model selection whose `instanceId` is a valid
@@ -727,23 +792,17 @@ function normalizeModelSelection(
   if (!model) {
     return null;
   }
-  if (Array.isArray(candidate?.options)) {
-    const selections = coerceProviderOptionSelections(candidate.options);
-    return createModelSelection(instanceId, model, selections) as NormalizedModelSelection;
-  }
-  // Per-kind options were a pre-migration concern; only recover them for a
-  // built-in-kind instance. Custom instances don't have a legacy options
-  // store to thread through here.
-  const kindForLegacyOptions = normalizeProviderDriverKind(instanceId);
-  const modelOptions = kindForLegacyOptions
-    ? normalizeProviderModelOptions(
-        candidate?.options ? { [kindForLegacyOptions]: candidate.options } : legacy?.modelOptions,
-        kindForLegacyOptions,
-        kindForLegacyOptions === "codex" ? legacy?.legacyCodex : undefined,
-      )
-    : null;
-  const options = kindForLegacyOptions ? modelOptions?.[kindForLegacyOptions] : undefined;
-  return createModelSelection(instanceId, model, options) as NormalizedModelSelection;
+  const modelOptions = normalizeProviderModelOptions(
+    candidate?.options ? { [provider]: candidate.options } : legacy?.modelOptions,
+    provider,
+    provider === "codex" ? legacy?.legacyCodex : undefined,
+  );
+  const options = modelOptions?.[provider];
+  return buildModelSelection({
+    provider,
+    model,
+    ...(options ? { options } : {}),
+  });
 }
 
 type NormalizedModelSelection = Omit<ModelSelection, "instanceId"> & {
@@ -764,13 +823,12 @@ function legacySyncModelSelectionOptions(
   if (modelSelection === null) {
     return null;
   }
-  const kind = normalizeProviderDriverKind(modelSelection.instanceId);
-  const options = kind ? modelOptions?.[kind] : undefined;
-  return createModelSelection(
-    modelSelection.instanceId,
-    modelSelection.model,
-    options,
-  ) as NormalizedModelSelection;
+  const options = modelOptions?.[modelSelection.provider];
+  return buildModelSelection({
+    provider: modelSelection.provider,
+    model: modelSelection.model,
+    ...(options ? { options } : {}),
+  });
 }
 
 function legacyMergeModelSelectionIntoProviderModelOptions(
@@ -813,18 +871,17 @@ function legacyToModelSelectionByProvider(
 ): Partial<Record<ProviderInstanceId, ModelSelection>> {
   const result: Partial<Record<ProviderInstanceId, ModelSelection>> = {};
   if (modelOptions) {
-    for (const provider of ["codex", "claudeAgent", "cursor", "opencode"] as const) {
+    for (const provider of ["codex", "claudeAgent", "gemini"] as const) {
       const options = modelOptions[provider];
-      if (options && options.length > 0) {
-        const driverKind = ProviderDriverKind.make(provider);
-        const instanceKey = defaultInstanceIdForDriver(driverKind);
-        result[instanceKey] = createModelSelection(
-          instanceKey,
-          modelSelection?.instanceId === instanceKey
-            ? modelSelection.model
-            : (DEFAULT_MODEL_BY_PROVIDER[driverKind] ?? DEFAULT_MODEL),
+      if (options && Object.keys(options).length > 0) {
+        result[provider] = buildModelSelection({
+          provider,
+          model:
+            modelSelection?.provider === provider
+              ? modelSelection.model
+              : DEFAULT_MODEL_BY_PROVIDER[provider],
           options,
-        );
+        });
       }
     }
   }
@@ -2374,11 +2431,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 nextMap[normalized.instanceId] = normalized as ModelSelection;
               } else {
                 // No options in selection → preserve existing options, update provider+model
-                nextMap[normalized.instanceId] = createModelSelection(
-                  normalized.instanceId,
-                  normalized.model,
-                  current?.options,
-                );
+                nextMap[normalized.provider] = buildModelSelection({
+                  provider: normalized.provider,
+                  model: normalized.model,
+                  ...(current?.options ? { options: current.options } : {}),
+                });
               }
             }
             const nextActiveProvider = normalized?.instanceId ?? base.activeProvider;
@@ -2414,21 +2471,23 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             }
             const base = existing ?? createEmptyThreadDraft();
             const nextMap = { ...base.modelSelectionByProvider };
-            for (const provider of ["codex", "claudeAgent", "cursor", "opencode"] as const) {
-              if (!modelOptions || !(provider in modelOptions)) continue;
-              const opts = modelOptions[provider];
-              const driverKind = ProviderDriverKind.make(provider);
-              const instanceKey = defaultInstanceIdForDriver(driverKind);
-              const current = nextMap[instanceKey];
-              if (opts && opts.length > 0) {
-                nextMap[instanceKey] = createModelSelection(
-                  instanceKey,
-                  current?.model ?? DEFAULT_MODEL_BY_PROVIDER[driverKind] ?? DEFAULT_MODEL,
-                  opts,
-                );
+            for (const provider of ["codex", "claudeAgent", "gemini"] as const) {
+              // Only touch providers explicitly present in the input
+              if (!normalizedOpts || !(provider in normalizedOpts)) continue;
+              const opts = normalizedOpts[provider];
+              const current = nextMap[provider];
+              if (opts) {
+                nextMap[provider] = buildModelSelection({
+                  provider,
+                  model: current?.model ?? DEFAULT_MODEL_BY_PROVIDER[provider],
+                  options: opts,
+                });
               } else if (current?.options) {
-                const { options: _, ...rest } = current;
-                nextMap[instanceKey] = rest as ModelSelection;
+                // Remove options but keep the selection
+                nextMap[provider] = buildModelSelection({
+                  provider,
+                  model: current.model,
+                });
               }
             }
             if (Equal.equals(base.modelSelectionByProvider, nextMap)) {
@@ -2472,14 +2531,16 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             const nextMap = { ...base.modelSelectionByProvider };
             const currentForProvider = nextMap[instanceKey];
             if (providerOpts) {
-              nextMap[instanceKey] = createModelSelection(
-                instanceKey,
-                currentForProvider?.model ?? fallbackModel,
-                providerOpts,
-              );
-            } else if (currentForProvider && (currentForProvider.options?.length ?? 0) > 0) {
-              const { options: _, ...rest } = currentForProvider;
-              nextMap[instanceKey] = rest as ModelSelection;
+              nextMap[normalizedProvider] = buildModelSelection({
+                provider: normalizedProvider,
+                model: currentForProvider?.model ?? DEFAULT_MODEL_BY_PROVIDER[normalizedProvider],
+                options: providerOpts,
+              });
+            } else if (currentForProvider?.options) {
+              nextMap[normalizedProvider] = buildModelSelection({
+                provider: normalizedProvider,
+                model: currentForProvider.model,
+              });
             }
 
             // Handle sticky persistence
@@ -2488,18 +2549,23 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
             if (options?.persistSticky === true) {
               nextStickyMap = { ...state.stickyModelSelectionByProvider };
               const stickyBase =
-                nextStickyMap[instanceKey] ??
-                base.modelSelectionByProvider[instanceKey] ??
-                createModelSelection(instanceKey, fallbackModel);
+                nextStickyMap[normalizedProvider] ??
+                base.modelSelectionByProvider[normalizedProvider] ??
+                buildModelSelection({
+                  provider: normalizedProvider,
+                  model: DEFAULT_MODEL_BY_PROVIDER[normalizedProvider],
+                });
               if (providerOpts) {
-                nextStickyMap[instanceKey] = createModelSelection(
-                  instanceKey,
-                  stickyBase.model,
-                  providerOpts,
-                );
-              } else if ((stickyBase.options?.length ?? 0) > 0) {
-                const { options: _, ...rest } = stickyBase;
-                nextStickyMap[instanceKey] = rest as ModelSelection;
+                nextStickyMap[normalizedProvider] = buildModelSelection({
+                  provider: normalizedProvider,
+                  model: stickyBase.model,
+                  options: providerOpts,
+                });
+              } else if (stickyBase.options) {
+                nextStickyMap[normalizedProvider] = buildModelSelection({
+                  provider: normalizedProvider,
+                  model: stickyBase.model,
+                });
               }
               nextStickyActiveProvider = base.activeProvider ?? instanceKey;
             }

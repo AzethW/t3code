@@ -910,55 +910,44 @@ routing.layer("ProviderServiceLive routing", (it) => {
     }),
   );
 
-  it.effect("preserves the persisted binding when stopping a session", () =>
+  it.effect("persists the updated resume cursor after rollback on an active session", () =>
     Effect.gen(function* () {
       const provider = yield* ProviderService;
-      const runtimeRepository = yield* ProviderSessionRuntimeRepository;
 
-      const initial = yield* provider.startSession(asThreadId("thread-reap-preserve"), {
-        provider: ProviderDriverKind.make("codex"),
-        providerInstanceId: codexInstanceId,
-        threadId: asThreadId("thread-reap-preserve"),
-        cwd: "/tmp/project-reap-preserve",
+      const session = yield* provider.startSession(asThreadId("thread-rollback-persist"), {
+        provider: "codex",
+        threadId: asThreadId("thread-rollback-persist"),
+        cwd: "/tmp/project",
         runtimeMode: "full-access",
       });
 
-      yield* provider.stopSession({ threadId: initial.threadId });
+      const rolledBackResumeCursor = {
+        sessionId: "gemini-session-after-rollback",
+        snapshots: [
+          {
+            turnId: "turn-after-rollback",
+            sessionId: "snapshot-session-after-rollback",
+            items: [],
+          },
+        ],
+      };
+      routing.codex.updateSession(session.threadId, (existing) => ({
+        ...existing,
+        resumeCursor: rolledBackResumeCursor,
+        updatedAt: new Date(Date.now() + 1_000).toISOString(),
+      }));
 
-      const persistedAfterStop = yield* runtimeRepository.getByThreadId({
-        threadId: initial.threadId,
+      yield* provider.rollbackConversation({
+        threadId: session.threadId,
+        numTurns: 1,
       });
-      assert.equal(Option.isSome(persistedAfterStop), true);
-      if (Option.isSome(persistedAfterStop)) {
-        assert.equal(persistedAfterStop.value.status, "stopped");
-        assert.deepEqual(persistedAfterStop.value.resumeCursor, initial.resumeCursor);
+
+      const directory = yield* ProviderSessionDirectory;
+      const binding = yield* directory.getBinding(session.threadId);
+      assert.equal(Option.isSome(binding), true);
+      if (Option.isSome(binding)) {
+        assert.deepEqual(binding.value.resumeCursor, rolledBackResumeCursor);
       }
-
-      routing.codex.startSession.mockClear();
-      routing.codex.sendTurn.mockClear();
-
-      yield* provider.sendTurn({
-        threadId: initial.threadId,
-        input: "resume after reap",
-        attachments: [],
-      });
-
-      assert.equal(routing.codex.startSession.mock.calls.length, 1);
-      const resumedStartInput = routing.codex.startSession.mock.calls[0]?.[0];
-      assert.equal(typeof resumedStartInput === "object" && resumedStartInput !== null, true);
-      if (resumedStartInput && typeof resumedStartInput === "object") {
-        const startPayload = resumedStartInput as {
-          provider?: string;
-          cwd?: string;
-          resumeCursor?: unknown;
-          threadId?: string;
-        };
-        assert.equal(startPayload.provider, "codex");
-        assert.equal(startPayload.cwd, "/tmp/project-reap-preserve");
-        assert.deepEqual(startPayload.resumeCursor, initial.resumeCursor);
-        assert.equal(startPayload.threadId, initial.threadId);
-      }
-      assert.equal(routing.codex.sendTurn.mock.calls.length, 1);
     }),
   );
 

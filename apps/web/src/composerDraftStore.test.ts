@@ -133,7 +133,7 @@ function resetComposerDraftStore() {
 }
 
 function modelSelection(
-  provider: ProviderDriverKind,
+  provider: "codex" | "claudeAgent" | "gemini",
   model: string,
   options?: Record<string, string | boolean | undefined>,
 ): ModelSelection {
@@ -1051,55 +1051,28 @@ describe("composerDraftStore modelSelection", () => {
     );
   });
 
-  it("keeps explicit Cursor reset overrides on the selection", () => {
+  it("stores Gemini thinking options on the current model selection", () => {
     const store = useComposerDraftStore.getState();
 
-    store.setModelSelection(
-      threadRef,
-      modelSelection(CURSOR_DRIVER, "claude-opus-4-6", {
-        reasoning: "xhigh",
-        fastMode: true,
-        thinking: false,
-      }),
-    );
+    store.setModelSelection(threadRef, modelSelection("gemini", "gemini-3.1-pro-preview"));
 
     store.setProviderModelOptions(
       threadRef,
-      CURSOR_DRIVER,
-      toSelections({ reasoning: "medium", fastMode: false, thinking: true }),
+      "gemini",
+      {
+        thinkingLevel: "LOW",
+      },
+      { persistSticky: true },
     );
 
-    expect(
-      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CURSOR_INSTANCE],
-    ).toEqual(
-      modelSelection(CURSOR_DRIVER, "claude-opus-4-6", {
-        reasoning: "medium",
-        fastMode: false,
-        thinking: true,
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider.gemini).toEqual(
+      modelSelection("gemini", "gemini-3.1-pro-preview", {
+        thinkingLevel: "LOW",
       }),
     );
-  });
-
-  it("preserves the selected Cursor model when only traits change", () => {
-    const store = useComposerDraftStore.getState();
-
-    store.setProviderModelOptions(threadRef, CURSOR_DRIVER, toSelections({ reasoning: "high" }), {
-      model: "gpt-5.4",
-      persistSticky: true,
-    });
-
-    expect(
-      draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CURSOR_INSTANCE],
-    ).toEqual(
-      modelSelection(CURSOR_DRIVER, "gpt-5.4", {
-        reasoning: "high",
-      }),
-    );
-    expect(
-      useComposerDraftStore.getState().stickyModelSelectionByProvider[CURSOR_INSTANCE],
-    ).toEqual(
-      modelSelection(CURSOR_DRIVER, "gpt-5.4", {
-        reasoning: "high",
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.gemini).toEqual(
+      modelSelection("gemini", "gemini-3.1-pro-preview", {
+        thinkingLevel: "LOW",
       }),
     );
   });

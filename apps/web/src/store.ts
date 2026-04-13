@@ -130,13 +130,9 @@ function arraysEqual<T>(left: readonly T[], right: readonly T[]): boolean {
   return left.length === right.length && left.every((value, index) => value === right[index]);
 }
 
-// Accepts the open `instanceId` string carried on `ModelSelection`; malformed
-// values pass through unchanged, while valid slugs use any registered alias
-// table for model normalization.
-function normalizeModelSelection<T extends { instanceId: string; model: string }>(selection: T): T {
-  if (!isProviderDriverKind(selection.instanceId)) {
-    return selection;
-  }
+function normalizeModelSelection<T extends { provider: ProviderKind; model: string }>(
+  selection: T,
+): T {
   return {
     ...selection,
     model: resolveModelSlugForProvider(selection.instanceId, selection.model),
@@ -1006,8 +1002,8 @@ function toLegacySessionStatus(
   }
 }
 
-function toLegacyProvider(providerName: string | null): ProviderDriverKind {
-  if (isProviderDriverKindValue(providerName)) {
+function toLegacyProvider(providerName: string | null): ProviderKind {
+  if (providerName === "codex" || providerName === "claudeAgent" || providerName === "gemini") {
     return providerName;
   }
   return ProviderDriverKind.make("codex");

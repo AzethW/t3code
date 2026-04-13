@@ -28,16 +28,15 @@ function toPersistenceError(operation: string) {
 function decodeProviderDriverKind(
   providerName: string,
   operation: string,
-): Effect.Effect<ProviderDriverKind, ProviderSessionDirectoryPersistenceError> {
-  return decodeProviderDriverKindValue(providerName).pipe(
-    Effect.mapError(
-      (cause) =>
-        new ProviderSessionDirectoryPersistenceError({
-          operation,
-          detail: `Unknown persisted provider '${providerName}'.`,
-          cause,
-        }),
-    ),
+): Effect.Effect<ProviderKind, ProviderSessionDirectoryPersistenceError> {
+  if (providerName === "codex" || providerName === "claudeAgent" || providerName === "gemini") {
+    return Effect.succeed(providerName);
+  }
+  return Effect.fail(
+    new ProviderSessionDirectoryPersistenceError({
+      operation,
+      detail: `Unknown persisted provider '${providerName}'.`,
+    }),
   );
 }
 

@@ -8,19 +8,20 @@ import {
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
-import { createModelCapabilities, normalizeModelSlug } from "@t3tools/shared/model";
+import {
+  EMPTY_MODEL_CAPABILITIES,
+  geminiCapabilitiesForModel,
+  normalizeModelSlug,
+} from "@t3tools/shared/model";
 
-const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
-  optionDescriptors: [],
-});
-const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
-
-export function formatProviderDriverKindLabel(provider: ProviderDriverKind): string {
-  return provider
-    .replace(/([a-z])([A-Z])/g, "$1 $2")
-    .replace(/[_-]+/g, " ")
-    .trim()
-    .replace(/\b\w/g, (char) => char.toUpperCase());
+function hasDeclaredCapabilities(capabilities: ModelCapabilities): boolean {
+  return (
+    capabilities.reasoningEffortLevels.length > 0 ||
+    capabilities.supportsFastMode ||
+    capabilities.supportsThinkingToggle ||
+    capabilities.contextWindowOptions.length > 0 ||
+    capabilities.promptInjectedEffortLevels.length > 0
+  );
 }
 
 export function getProviderModels(
@@ -83,7 +84,18 @@ export function getProviderModelCapabilities(
   provider: ProviderDriverKind,
 ): ModelCapabilities {
   const slug = normalizeModelSlug(model, provider);
-  return models.find((candidate) => candidate.slug === slug)?.capabilities ?? EMPTY_CAPABILITIES;
+  if (!slug) {
+    return EMPTY_MODEL_CAPABILITIES;
+  }
+
+  const capabilities = models.find((candidate) => candidate.slug === slug)?.capabilities;
+  if (provider === "gemini") {
+    return capabilities && hasDeclaredCapabilities(capabilities)
+      ? capabilities
+      : geminiCapabilitiesForModel(slug, capabilities ?? EMPTY_MODEL_CAPABILITIES);
+  }
+
+  return capabilities ?? EMPTY_MODEL_CAPABILITIES;
 }
 
 export function getDefaultServerModel(

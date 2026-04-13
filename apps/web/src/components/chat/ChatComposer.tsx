@@ -50,6 +50,7 @@ import {
   useComposerThreadDraft,
   useEffectiveComposerModelState,
 } from "../../composerDraftStore";
+import { buildModelSelection } from "../../modelSelection";
 import {
   type TerminalContextDraft,
   type TerminalContextSelection,
@@ -735,34 +736,27 @@ export const ChatComposer = memo(
 
     const selectedPromptEffort = composerProviderState.promptEffort;
     const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
-    const composerProviderControls = useMemo(
-      () => ({
-        showInteractionModeToggle: getProviderInteractionModeToggle(
-          providerStatuses,
-          selectedProvider,
-        ),
-      }),
-      [providerStatuses, selectedProvider],
-    );
     const selectedModelSelection = useMemo<ModelSelection>(
       () =>
-        createModelSelection(selectedInstanceId, selectedModel, selectedModelOptionsForDispatch),
-      [selectedInstanceId, selectedModel, selectedModelOptionsForDispatch],
+        buildModelSelection({
+          provider: selectedProvider,
+          model: selectedModel,
+          ...(selectedModelOptionsForDispatch ? { options: selectedModelOptionsForDispatch } : {}),
+        }),
+      [selectedModel, selectedModelOptionsForDispatch, selectedProvider],
     );
     const selectedModelForPicker = selectedModel;
-    // Instance-keyed option list so the picker can show each configured
-    // instance (built-in + custom) as a first-class sidebar entry. The
-    // options are server-reported models plus that exact instance's
-    // configured custom models; selected slugs are not injected into lists.
-    const modelOptionsByInstance = useMemo<
-      ReadonlyMap<ProviderInstanceId, ReadonlyArray<AppModelOption>>
-    >(() => {
-      const out = new Map<ProviderInstanceId, ReadonlyArray<AppModelOption>>();
-      for (const entry of providerInstanceEntries) {
-        out.set(entry.instanceId, getAppModelOptionsForInstance(settings, entry));
-      }
-      return out;
-    }, [providerInstanceEntries, settings]);
+    const modelOptionsByProvider = useMemo<
+      Record<ProviderKind, ReadonlyArray<ServerProvider["models"][number]>>
+    >(
+      () => ({
+        codex: providerStatuses.find((provider) => provider.provider === "codex")?.models ?? [],
+        claudeAgent:
+          providerStatuses.find((provider) => provider.provider === "claudeAgent")?.models ?? [],
+        gemini: providerStatuses.find((provider) => provider.provider === "gemini")?.models ?? [],
+      }),
+      [providerStatuses],
+    );
     const selectedModelForPickerWithCustomFallback = useMemo(() => {
       const currentOptions = modelOptionsByInstance.get(selectedInstanceId) ?? [];
       return currentOptions.some((option) => option.slug === selectedModelForPicker)

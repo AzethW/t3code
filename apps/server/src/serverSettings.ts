@@ -164,13 +164,7 @@ export class ServerSettingsService extends Context.Service<
 const ServerSettingsJson = fromLenientJson(ServerSettings);
 const decodeServerSettingsJsonExit = Schema.decodeUnknownExit(ServerSettingsJson);
 
-type LegacyProviderSettings = ServerSettings["providers"][keyof ServerSettings["providers"]];
-
-const getLegacyProviderSettings = (
-  settings: ServerSettings,
-  provider: ProviderDriverKind,
-): LegacyProviderSettings | undefined =>
-  (settings.providers as Record<string, LegacyProviderSettings | undefined>)[provider];
+const PROVIDER_ORDER: readonly ProviderKind[] = ["codex", "claudeAgent", "gemini"];
 
 /**
  * Ensure the `textGenerationModelSelection` points to an enabled provider.

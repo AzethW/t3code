@@ -10,7 +10,9 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-import { writeFileStringAtomically } from "../atomicWrite.ts";
+export const PROVIDER_CACHE_IDS = ["codex", "claudeAgent", "gemini"] as const satisfies ReadonlyArray<
+  ServerProvider["provider"]
+>;
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
