@@ -24,14 +24,17 @@ const PROVIDER_ICON_BY_PROVIDER: Record<ProviderPickerKind, Icon> = {
   codex: OpenAI,
   claudeAgent: ClaudeAI,
   gemini: Gemini,
+  opencode: OpenCodeIcon,
   cursor: CursorIcon,
 };
 
 export const AVAILABLE_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter(isAvailableProviderOption);
 const UNAVAILABLE_PROVIDER_OPTIONS = PROVIDER_OPTIONS.filter((option) => !option.available);
-const COMING_SOON_PROVIDER_OPTIONS = [
-  { id: "opencode", label: "OpenCode", icon: OpenCodeIcon },
-] as const;
+const COMING_SOON_PROVIDER_OPTIONS: ReadonlyArray<{
+  id: string;
+  label: string;
+  icon: Icon;
+}> = [];
 
 function providerIconClassName(
   provider: ProviderKind | ProviderPickerKind,
@@ -190,24 +193,120 @@ export const ProviderModelPicker = memo(function ProviderModelPicker(props: {
           </Tooltip>
           <ChevronDownIcon aria-hidden="true" className="size-3 shrink-0 opacity-60" />
         </span>
-      </PopoverTrigger>
-      <PopoverPopup
-        align="start"
-        className="border-0 bg-transparent p-0 shadow-none before:hidden [--viewport-inline-padding:0] *:data-[slot=popover-viewport]:p-0"
-      >
-        <ModelPickerContent
-          activeInstanceId={activeInstanceId}
-          model={props.model}
-          lockedProvider={props.lockedProvider}
-          lockedContinuationGroupKey={props.lockedContinuationGroupKey ?? null}
-          instanceEntries={props.instanceEntries}
-          {...(props.keybindings ? { keybindings: props.keybindings } : {})}
-          modelOptionsByInstance={props.modelOptionsByInstance}
-          terminalOpen={props.terminalOpen ?? false}
-          onRequestClose={() => setIsMenuOpen(false)}
-          onInstanceModelChange={handleInstanceModelChange}
-        />
-      </PopoverPopup>
-    </Popover>
+      </MenuTrigger>
+      <MenuPopup align="start">
+        {props.lockedProvider !== null ? (
+          <MenuGroup>
+            <MenuRadioGroup
+              value={props.model}
+              onValueChange={(value) => handleModelChange(props.lockedProvider!, value)}
+            >
+              {props.modelOptionsByProvider[props.lockedProvider].map((modelOption) => (
+                <MenuRadioItem
+                  key={`${props.lockedProvider}:${modelOption.slug}`}
+                  value={modelOption.slug}
+                  onClick={() => setIsMenuOpen(false)}
+                >
+                  {modelOption.name}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        ) : (
+          <>
+            {AVAILABLE_PROVIDER_OPTIONS.map((option) => {
+              const OptionIcon = PROVIDER_ICON_BY_PROVIDER[option.value];
+              const liveProvider = props.providers
+                ? getProviderSnapshot(props.providers, option.value)
+                : undefined;
+              if (liveProvider && liveProvider.status !== "ready") {
+                const unavailableLabel = !liveProvider.enabled
+                  ? "Disabled"
+                  : !liveProvider.installed
+                    ? "Not installed"
+                    : "Unavailable";
+                return (
+                  <MenuItem key={option.value} disabled>
+                    <OptionIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "size-4 shrink-0 opacity-80",
+                        providerIconClassName(option.value, "text-muted-foreground/85"),
+                      )}
+                    />
+                    <span>{option.label}</span>
+                    <span className="ms-auto text-[11px] text-muted-foreground/80 uppercase tracking-[0.08em]">
+                      {unavailableLabel}
+                    </span>
+                  </MenuItem>
+                );
+              }
+              return (
+                <MenuSub key={option.value}>
+                  <MenuSubTrigger>
+                    <OptionIcon
+                      aria-hidden="true"
+                      className={cn(
+                        "size-4 shrink-0",
+                        providerIconClassName(option.value, "text-muted-foreground/85"),
+                      )}
+                    />
+                    {option.label}
+                  </MenuSubTrigger>
+                  <MenuSubPopup className="[--available-height:min(24rem,70vh)]" sideOffset={4}>
+                    <MenuGroup>
+                      <MenuRadioGroup
+                        value={props.provider === option.value ? props.model : ""}
+                        onValueChange={(value) => handleModelChange(option.value, value)}
+                      >
+                        {props.modelOptionsByProvider[option.value].map((modelOption) => (
+                          <MenuRadioItem
+                            key={`${option.value}:${modelOption.slug}`}
+                            value={modelOption.slug}
+                            onClick={() => setIsMenuOpen(false)}
+                          >
+                            {modelOption.name}
+                          </MenuRadioItem>
+                        ))}
+                      </MenuRadioGroup>
+                    </MenuGroup>
+                  </MenuSubPopup>
+                </MenuSub>
+              );
+            })}
+            {UNAVAILABLE_PROVIDER_OPTIONS.length > 0 && <MenuDivider />}
+            {UNAVAILABLE_PROVIDER_OPTIONS.map((option) => {
+              const OptionIcon = PROVIDER_ICON_BY_PROVIDER[option.value];
+              return (
+                <MenuItem key={option.value} disabled>
+                  <OptionIcon
+                    aria-hidden="true"
+                    className="size-4 shrink-0 text-muted-foreground/85 opacity-80"
+                  />
+                  <span>{option.label}</span>
+                  <span className="ms-auto text-[11px] text-muted-foreground/80 uppercase tracking-[0.08em]">
+                    Coming soon
+                  </span>
+                </MenuItem>
+              );
+            })}
+            {COMING_SOON_PROVIDER_OPTIONS.length > 0 &&
+              UNAVAILABLE_PROVIDER_OPTIONS.length === 0 && <MenuDivider />}
+            {COMING_SOON_PROVIDER_OPTIONS.map((option) => {
+              const OptionIcon = option.icon;
+              return (
+                <MenuItem key={option.id} disabled>
+                  <OptionIcon aria-hidden="true" className="size-4 shrink-0 opacity-80" />
+                  <span>{option.label}</span>
+                  <span className="ms-auto text-[11px] text-muted-foreground/80 uppercase tracking-[0.08em]">
+                    Coming soon
+                  </span>
+                </MenuItem>
+              );
+            })}
+          </>
+        )}
+      </MenuPopup>
+    </Menu>
   );
 });

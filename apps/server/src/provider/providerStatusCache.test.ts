@@ -51,9 +51,13 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
         status: "warning",
         auth: { status: "unknown" },
       });
-      const openCodeProvider = makeProvider(OPENCODE_DRIVER, {
+      const openCodeProvider = makeProvider("opencode", {
         status: "warning",
         auth: { status: "unknown", type: "opencode" },
+      });
+      const codexPath = resolveProviderStatusCachePath({
+        cacheDir: tempDir,
+        provider: "codex",
       });
       const codexPath = yield* resolveProviderStatusCachePath({
         cacheDir: tempDir,
@@ -66,6 +70,10 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
       const openCodePath = yield* resolveProviderStatusCachePath({
         cacheDir: tempDir,
         instanceId: defaultInstanceIdForDriver(ProviderDriverKind.make("opencode")),
+      });
+      const openCodePath = resolveProviderStatusCachePath({
+        cacheDir: tempDir,
+        provider: "opencode",
       });
 
       yield* writeProviderStatusCache({

@@ -11,7 +11,7 @@ import {
 import type { ProviderInstance } from "../provider/ProviderDriver.ts";
 
 /** Providers that support git text generation (commit messages, PR content, branch names). */
-export type TextGenerationProvider = "codex" | "claudeAgent" | "gemini";
+export type TextGenerationProvider = "codex" | "claudeAgent" | "gemini" | "opencode";
 
 export interface CommitMessageGenerationInput {
   cwd: string;

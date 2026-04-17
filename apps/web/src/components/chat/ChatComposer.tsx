@@ -73,6 +73,7 @@ import { ComposerPlanFollowUpBanner } from "./ComposerPlanFollowUpBanner";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { searchSlashCommandItems } from "./composerSlashCommandSearch";
 import {
+  getComposerProviderControls,
   getComposerProviderState,
   renderProviderTraitsMenuContent,
   renderProviderTraitsPicker,
@@ -736,13 +737,12 @@ export const ChatComposer = memo(
 
     const selectedPromptEffort = composerProviderState.promptEffort;
     const selectedModelOptionsForDispatch = composerProviderState.modelOptionsForDispatch;
+    const composerProviderControls = useMemo(
+      () => getComposerProviderControls(selectedProvider),
+      [selectedProvider],
+    );
     const selectedModelSelection = useMemo<ModelSelection>(
-      () =>
-        buildModelSelection({
-          provider: selectedProvider,
-          model: selectedModel,
-          ...(selectedModelOptionsForDispatch ? { options: selectedModelOptionsForDispatch } : {}),
-        }),
+      () => createModelSelection(selectedProvider, selectedModel, selectedModelOptionsForDispatch),
       [selectedModel, selectedModelOptionsForDispatch, selectedProvider],
     );
     const selectedModelForPicker = selectedModel;
@@ -754,6 +754,8 @@ export const ChatComposer = memo(
         claudeAgent:
           providerStatuses.find((provider) => provider.provider === "claudeAgent")?.models ?? [],
         gemini: providerStatuses.find((provider) => provider.provider === "gemini")?.models ?? [],
+        opencode:
+          providerStatuses.find((provider) => provider.provider === "opencode")?.models ?? [],
       }),
       [providerStatuses],
     );

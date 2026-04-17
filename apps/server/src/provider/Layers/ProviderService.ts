@@ -830,7 +830,6 @@ const makeProviderService = Effect.fn("makeProviderService")(function* (
         yield* directory.upsert({
           threadId: input.threadId,
           provider: routed.adapter.provider,
-          providerInstanceId: routed.instanceId,
           status: "stopped",
           runtimePayload: {
             activeTurnId: null,

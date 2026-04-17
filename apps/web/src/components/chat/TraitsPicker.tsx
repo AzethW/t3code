@@ -2,6 +2,7 @@ import {
   type ClaudeModelOptions,
   type CodexModelOptions,
   type GeminiModelOptions,
+  type OpenCodeModelOptions,
   type ProviderKind,
   type ProviderModelOptions,
   type ScopedThreadRef,
@@ -10,12 +11,21 @@ import {
 import {
   applyClaudePromptEffortPrefix,
   geminiModelOptionsFromEffortValue,
+  getDefaultContextWindow,
+  getDefaultEffort,
   getGeminiThinkingSelectionValue,
+  hasContextWindowOption,
   isClaudeUltrathinkPrompt,
+  mergeGeminiModelOptions,
+  resolveEffort,
+  trimOrNull,
 } from "@t3tools/shared/model";
-import { memo, useCallback, useState } from "react";
 import type { VariantProps } from "class-variance-authority";
 import { ChevronDownIcon } from "lucide-react";
+import { memo, useCallback, useState } from "react";
+import { DraftId, useComposerDraftStore } from "../../composerDraftStore";
+import { getProviderModelCapabilities } from "../../providerModels";
+import { cn } from "~/lib/utils";
 import { Button, buttonVariants } from "../ui/button";
 import {
   Menu,
@@ -26,11 +36,13 @@ import {
   MenuSeparator as MenuDivider,
   MenuTrigger,
 } from "../ui/menu";
-import { useComposerDraftStore, DraftId } from "../../composerDraftStore";
-import { getProviderModelCapabilities } from "../../providerModels";
-import { cn } from "~/lib/utils";
 
-type ProviderOptions = ReadonlyArray<ProviderOptionSelection>;
+type ProviderOptions = ProviderModelOptions[ProviderKind];
+type NamedOption = {
+  value: string;
+  label: string;
+  isDefault?: boolean | undefined;
+};
 
 type TraitsPersistence =
   | {
@@ -56,11 +68,32 @@ function getRawEffort(
   if (provider === "gemini") {
     return getGeminiThinkingSelectionValue(caps, modelOptions as GeminiModelOptions | undefined);
   }
+  if (provider === "opencode") {
+    return trimOrNull((modelOptions as OpenCodeModelOptions | undefined)?.variant);
+  }
   return trimOrNull((modelOptions as ClaudeModelOptions | undefined)?.effort);
 }
 
-function getDescriptorStringValue(
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }> | null,
+function getRawAgent(modelOptions: ProviderOptions | null | undefined): string | null {
+  return trimOrNull((modelOptions as OpenCodeModelOptions | undefined)?.agent);
+}
+
+function resolveNamedOption(
+  options: ReadonlyArray<NamedOption>,
+  raw: string | null,
+): NamedOption | null {
+  if (raw) {
+    const matchingOption = options.find((option) => option.value === raw);
+    if (matchingOption) {
+      return matchingOption;
+    }
+  }
+  return options.find((option) => option.isDefault) ?? null;
+}
+
+function getRawContextWindow(
+  provider: ProviderKind,
+  modelOptions: ProviderOptions | null | undefined,
 ): string | null {
   if (!descriptor) {
     return null;
@@ -79,6 +112,12 @@ function buildNextOptions(
   if (provider === "gemini") {
     return { ...(modelOptions as GeminiModelOptions | undefined), ...patch } as GeminiModelOptions;
   }
+  if (provider === "opencode") {
+    return {
+      ...(modelOptions as OpenCodeModelOptions | undefined),
+      ...patch,
+    } as OpenCodeModelOptions;
+  }
   return { ...(modelOptions as ClaudeModelOptions | undefined), ...patch } as ClaudeModelOptions;
 }
 
@@ -91,27 +130,28 @@ function getSelectedTraits(
   allowPromptInjectedEffort: boolean,
 ) {
   const caps = getProviderModelCapabilities(models, model, provider);
-  const effortLevels = allowPromptInjectedEffort
-    ? caps.reasoningEffortLevels
-    : caps.reasoningEffortLevels.filter(
-        (option) => !caps.promptInjectedEffortLevels.includes(option.value),
-      );
+  const effortLevels =
+    provider === "opencode"
+      ? (caps.variantOptions ?? [])
+      : allowPromptInjectedEffort
+        ? caps.reasoningEffortLevels
+        : caps.reasoningEffortLevels.filter(
+            (option) => !caps.promptInjectedEffortLevels.includes(option.value),
+          );
 
-  // Resolve effort from options (provider-specific key)
   const rawEffort = getRawEffort(provider, caps, modelOptions);
-  const effort = resolveEffort(caps, rawEffort) ?? null;
+  const effort =
+    provider === "opencode"
+      ? (resolveNamedOption(effortLevels, rawEffort)?.value ?? null)
+      : (resolveEffort(caps, rawEffort) ?? null);
 
-  // Thinking toggle (only for models that support it)
   const thinkingEnabled = caps.supportsThinkingToggle
     ? ((modelOptions as ClaudeModelOptions | undefined)?.thinking ?? true)
     : null;
-
-  // Fast mode
   const fastModeEnabled =
     caps.supportsFastMode &&
     (modelOptions as { fastMode?: boolean } | undefined)?.fastMode === true;
 
-  // Context window
   const contextWindowOptions = caps.contextWindowOptions;
   const rawContextWindow = getRawContextWindow(provider, modelOptions);
   const defaultContextWindow = getDefaultContextWindow(caps);
@@ -120,13 +160,10 @@ function getSelectedTraits(
       ? rawContextWindow
       : defaultContextWindow;
 
-  // Prompt-controlled effort (e.g. ultrathink in prompt text)
   const ultrathinkPromptControlled =
     allowPromptInjectedEffort &&
     (primarySelectDescriptor?.promptInjectedValues?.length ?? 0) > 0 &&
     isClaudeUltrathinkPrompt(prompt);
-
-  // Check if "ultrathink" appears in the body text (not just our prefix)
   const ultrathinkInBodyText =
     ultrathinkPromptControlled && isClaudeUltrathinkPrompt(prompt.replace(/^Ultrathink:\s*/i, ""));
   const effort =
@@ -142,6 +179,10 @@ function getSelectedTraits(
   const selectedAgentLabel = agentDescriptor
     ? getProviderOptionCurrentLabel(agentDescriptor)
     : null;
+
+  const agentOptions = caps.agentOptions ?? [];
+  const selectedAgentOption =
+    provider === "opencode" ? resolveNamedOption(agentOptions, getRawAgent(modelOptions)) : null;
 
   return {
     caps,
@@ -159,8 +200,9 @@ function getSelectedTraits(
     contextWindow,
     ultrathinkPromptControlled,
     ultrathinkInBodyText,
-    selectedAgent,
-    selectedAgentLabel,
+    agentOptions,
+    selectedAgent: selectedAgentOption?.value ?? null,
+    selectedAgentLabel: selectedAgentOption?.label ?? null,
   };
 }
 
@@ -168,7 +210,9 @@ function hasVisibleTraitsControls(selectedTraits: ReturnType<typeof getSelectedT
   return (
     selectedTraits.effort !== null ||
     selectedTraits.thinkingEnabled !== null ||
-    selectedTraits.contextWindowOptions.length > 1
+    selectedTraits.caps.supportsFastMode ||
+    selectedTraits.contextWindowOptions.length > 1 ||
+    selectedTraits.agentOptions.length > 0
   );
 }
 
@@ -232,6 +276,7 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     },
     [model, persistence, provider, setProviderModelOptions],
   );
+
   const {
     descriptors,
     selectDescriptors,
@@ -239,24 +284,20 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
     primarySelectDescriptor,
     ultrathinkPromptControlled,
     ultrathinkInBodyText,
-    hasAnyControls,
-  } = getTraitsSectionVisibility({
-    provider,
-    models,
-    model,
-    prompt,
-    modelOptions,
-    allowPromptInjectedEffort,
-  });
-  const updateDescriptors = (nextDescriptors: ReadonlyArray<ProviderOptionDescriptor>) => {
-    updateModelOptions(buildProviderOptionSelectionsFromDescriptors(nextDescriptors));
-  };
+    agentOptions,
+    selectedAgent,
+  } = getSelectedTraits(provider, models, model, prompt, modelOptions, allowPromptInjectedEffort);
+  const defaultEffort = getDefaultEffort(caps);
 
   const handleEffortChange = useCallback(
     (value: string) => {
       if (!value) return;
       const nextOption = effortLevels.find((option) => option.value === value);
       if (!nextOption) return;
+      if (provider === "opencode") {
+        updateModelOptions(buildNextOptions(provider, modelOptions, { variant: nextOption.value }));
+        return;
+      }
       if (caps.promptInjectedEffortLevels.includes(nextOption.value)) {
         const nextPrompt =
           prompt.trim().length === 0
@@ -275,7 +316,12 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
         if (!nextGeminiOptions) {
           return;
         }
-        updateModelOptions(nextGeminiOptions);
+        updateModelOptions(
+          mergeGeminiModelOptions(
+            modelOptions as GeminiModelOptions | null | undefined,
+            nextGeminiOptions,
+          ),
+        );
         return;
       }
       const effortKey = provider === "codex" ? "reasoningEffort" : "effort";
@@ -284,15 +330,15 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
       );
     },
     [
-      ultrathinkPromptControlled,
-      ultrathinkInBodyText,
+      caps.promptInjectedEffortLevels,
+      effortLevels,
       modelOptions,
       onPromptChange,
-      updateModelOptions,
-      effortLevels,
       prompt,
-      caps.promptInjectedEffortLevels,
       provider,
+      ultrathinkInBodyText,
+      ultrathinkPromptControlled,
+      updateModelOptions,
     ],
   );
 
@@ -308,6 +354,9 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
       defaultContextWindow,
       ultrathinkPromptControlled,
       ultrathinkInBodyText,
+      agentOptions,
+      selectedAgent,
+      selectedAgentLabel: null,
     })
   ) {
     return null;
@@ -320,7 +369,7 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
           {index > 0 ? <MenuDivider /> : null}
           <MenuGroup>
             <div className="px-2 pt-1.5 pb-1 font-medium text-muted-foreground text-xs">
-              {provider === "gemini" ? "Thinking" : "Effort"}
+              {provider === "gemini" ? "Thinking" : provider === "opencode" ? "Variant" : "Effort"}
             </div>
             {ultrathinkInBodyText ? (
               <div className="px-2 pb-1.5 text-muted-foreground/80 text-xs">
@@ -343,7 +392,9 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
                   disabled={ultrathinkInBodyText && descriptor.id === primarySelectDescriptor?.id}
                 >
                   {option.label}
-                  {option.isDefault ? " (default)" : ""}
+                  {(provider === "opencode" ? option.isDefault : option.value === defaultEffort)
+                    ? " (default)"
+                    : ""}
                 </MenuRadioItem>
               ))}
             </MenuRadioGroup>
@@ -369,8 +420,29 @@ export const TraitsMenuContent = memo(function TraitsMenuContentImpl({
               <MenuRadioItem value="off">Off</MenuRadioItem>
             </MenuRadioGroup>
           </MenuGroup>
-        </div>
-      ))}
+        </>
+      ) : null}
+      {agentOptions.length > 0 ? (
+        <>
+          <MenuDivider />
+          <MenuGroup>
+            <div className="px-2 py-1.5 font-medium text-muted-foreground text-xs">Agent</div>
+            <MenuRadioGroup
+              value={selectedAgent ?? ""}
+              onValueChange={(value) => {
+                updateModelOptions(buildNextOptions(provider, modelOptions, { agent: value }));
+              }}
+            >
+              {agentOptions.map((option) => (
+                <MenuRadioItem key={option.value} value={option.value}>
+                  {option.label}
+                  {option.isDefault ? " (default)" : ""}
+                </MenuRadioItem>
+              ))}
+            </MenuRadioGroup>
+          </MenuGroup>
+        </>
+      ) : null}
     </>
   );
 });
@@ -388,27 +460,19 @@ export const TraitsPicker = memo(function TraitsPicker({
   ...persistence
 }: TraitsMenuContentProps & TraitsPersistence) {
   const [isMenuOpen, setIsMenuOpen] = useState(false);
-  const { descriptors, primarySelectDescriptor, ultrathinkPromptControlled } =
-    getTraitsSectionVisibility({
-      provider,
-      models,
-      model,
-      prompt,
-      modelOptions,
-      allowPromptInjectedEffort,
-    });
-  if (
-    !shouldRenderTraitsControls({
-      provider,
-      models,
-      model,
-      prompt,
-      modelOptions,
-      allowPromptInjectedEffort,
-    })
-  ) {
-    return null;
-  }
+  const {
+    caps,
+    effort,
+    effortLevels,
+    thinkingEnabled,
+    fastModeEnabled,
+    contextWindowOptions,
+    contextWindow,
+    defaultContextWindow,
+    ultrathinkPromptControlled,
+    selectedAgent,
+    selectedAgentLabel,
+  } = getSelectedTraits(provider, models, model, prompt, modelOptions, allowPromptInjectedEffort);
 
   if (
     !hasVisibleTraitsControls({
@@ -422,6 +486,9 @@ export const TraitsPicker = memo(function TraitsPicker({
       defaultContextWindow,
       ultrathinkPromptControlled,
       ultrathinkInBodyText: false,
+      agentOptions: caps.agentOptions ?? [],
+      selectedAgent,
+      selectedAgentLabel,
     })
   ) {
     return null;
@@ -444,6 +511,7 @@ export const TraitsPicker = memo(function TraitsPicker({
           : `Thinking ${thinkingEnabled ? "On" : "Off"}`,
     ...(caps.supportsFastMode && fastModeEnabled ? ["Fast"] : []),
     ...(contextWindowLabel ? [contextWindowLabel] : []),
+    ...(selectedAgentLabel ? [selectedAgentLabel] : []),
   ]
     .filter(Boolean)
     .join(" · ");

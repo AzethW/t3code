@@ -13,10 +13,10 @@ import {
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime";
 import { DEFAULT_UNIFIED_SETTINGS } from "@t3tools/contracts/settings";
+import { normalizeModelSlug } from "@t3tools/shared/model";
 import { createModelSelection } from "@t3tools/shared/model";
-import * as Duration from "effect/Duration";
-import * as Equal from "effect/Equal";
-import { APP_VERSION, HOSTED_APP_CHANNEL, HOSTED_APP_CHANNEL_LABEL } from "../../branding";
+import { Equal } from "effect";
+import { APP_VERSION } from "../../branding";
 import {
   canCheckForUpdate,
   getDesktopUpdateButtonTooltip,
@@ -37,7 +37,6 @@ import {
 } from "../../lib/desktopUpdateReactQuery";
 import {
   MAX_CUSTOM_MODEL_LENGTH,
-  buildModelSelection,
   getCustomModelOptionsByProvider,
   resolveAppModelSelectionState,
 } from "../../modelSelection";
@@ -101,7 +100,19 @@ const TIMESTAMP_FORMAT_LABELS = {
   "24-hour": "24-hour",
 } as const;
 
-const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
+type InstallProviderSettings = {
+  provider: ProviderKind;
+  title: string;
+  binaryPlaceholder: string;
+  binaryDescription: ReactNode;
+  serverUrlPlaceholder?: string;
+  serverUrlDescription?: ReactNode;
+  serverPasswordPlaceholder?: string;
+  serverPasswordDescription?: ReactNode;
+  homePathKey?: "codexHomePath";
+  homePlaceholder?: string;
+  homeDescription?: ReactNode;
+};
 
 const PROVIDER_SETTINGS: readonly InstallProviderSettings[] = [
   {
@@ -124,6 +135,17 @@ const PROVIDER_SETTINGS: readonly InstallProviderSettings[] = [
     title: "Gemini",
     binaryPlaceholder: "Gemini binary path",
     binaryDescription: "Path to the Gemini binary",
+  },
+  {
+    provider: "opencode",
+    title: "OpenCode",
+    binaryPlaceholder: "OpenCode binary path",
+    binaryDescription: "Path to the OpenCode binary",
+    serverUrlPlaceholder: "http://127.0.0.1:4096",
+    serverUrlDescription: "Leave blank to let T3 Code spawn the server when needed",
+    serverPasswordPlaceholder: "Server password (optional)",
+    serverPasswordDescription:
+      "If your OpenCode server requires authentication, enter the password here. NOTE: Stored in plain text on disk",
   },
 ] as const;
 
@@ -589,6 +611,15 @@ export function GeneralSettingsPanel() {
         DEFAULT_UNIFIED_SETTINGS.providers.gemini.binaryPath ||
       settings.providers.gemini.customModels.length > 0,
     ),
+    opencode: Boolean(
+      settings.providers.opencode.binaryPath !==
+        DEFAULT_UNIFIED_SETTINGS.providers.opencode.binaryPath ||
+      settings.providers.opencode.serverUrl !==
+        DEFAULT_UNIFIED_SETTINGS.providers.opencode.serverUrl ||
+      settings.providers.opencode.serverPassword !==
+        DEFAULT_UNIFIED_SETTINGS.providers.opencode.serverPassword ||
+      settings.providers.opencode.customModels.length > 0,
+    ),
   });
   const [customModelInputByProvider, setCustomModelInputByProvider] = useState<
     Record<ProviderKind, string>
@@ -596,6 +627,7 @@ export function GeneralSettingsPanel() {
     codex: "",
     claudeAgent: "",
     gemini: "",
+    opencode: "",
   });
   const [customModelErrorByProvider, setCustomModelErrorByProvider] = useState<
     Partial<Record<ProviderKind, string | null>>
@@ -652,6 +684,191 @@ export function GeneralSettingsPanel() {
     settings.textGenerationModelSelection ?? null,
     DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection ?? null,
   );
+
+  const openInPreferredEditor = useCallback(
+    (target: "keybindings" | "logsDirectory", path: string | null, failureMessage: string) => {
+      if (!path) return;
+      setOpenPathErrorByTarget((existing) => ({ ...existing, [target]: null }));
+      setOpeningPathByTarget((existing) => ({ ...existing, [target]: true }));
+
+      const editor = resolveAndPersistPreferredEditor(availableEditors ?? []);
+      if (!editor) {
+        setOpenPathErrorByTarget((existing) => ({
+          ...existing,
+          [target]: "No available editors found.",
+        }));
+        setOpeningPathByTarget((existing) => ({ ...existing, [target]: false }));
+        return;
+      }
+
+      void ensureLocalApi()
+        .shell.openInEditor(path, editor)
+        .catch((error) => {
+          setOpenPathErrorByTarget((existing) => ({
+            ...existing,
+            [target]: error instanceof Error ? error.message : failureMessage,
+          }));
+        })
+        .finally(() => {
+          setOpeningPathByTarget((existing) => ({ ...existing, [target]: false }));
+        });
+    },
+    [availableEditors],
+  );
+
+  const openKeybindingsFile = useCallback(() => {
+    openInPreferredEditor("keybindings", keybindingsConfigPath, "Unable to open keybindings file.");
+  }, [keybindingsConfigPath, openInPreferredEditor]);
+
+  const openLogsDirectory = useCallback(() => {
+    openInPreferredEditor("logsDirectory", logsDirectoryPath, "Unable to open logs folder.");
+  }, [logsDirectoryPath, openInPreferredEditor]);
+
+  const openKeybindingsError = openPathErrorByTarget.keybindings ?? null;
+  const openDiagnosticsError = openPathErrorByTarget.logsDirectory ?? null;
+  const isOpeningKeybindings = openingPathByTarget.keybindings;
+  const isOpeningLogsDirectory = openingPathByTarget.logsDirectory;
+
+  const addCustomModel = useCallback(
+    (provider: ProviderKind) => {
+      const customModelInput = customModelInputByProvider[provider];
+      const customModels = settings.providers[provider].customModels;
+      const normalized = normalizeModelSlug(customModelInput, provider);
+      if (!normalized) {
+        setCustomModelErrorByProvider((existing) => ({
+          ...existing,
+          [provider]: "Enter a model slug.",
+        }));
+        return;
+      }
+      if (
+        serverProviders
+          .find((candidate) => candidate.provider === provider)
+          ?.models.some((option) => !option.isCustom && option.slug === normalized)
+      ) {
+        setCustomModelErrorByProvider((existing) => ({
+          ...existing,
+          [provider]: "That model is already built in.",
+        }));
+        return;
+      }
+      if (normalized.length > MAX_CUSTOM_MODEL_LENGTH) {
+        setCustomModelErrorByProvider((existing) => ({
+          ...existing,
+          [provider]: `Model slugs must be ${MAX_CUSTOM_MODEL_LENGTH} characters or less.`,
+        }));
+        return;
+      }
+      if (customModels.includes(normalized)) {
+        setCustomModelErrorByProvider((existing) => ({
+          ...existing,
+          [provider]: "That custom model is already saved.",
+        }));
+        return;
+      }
+
+      updateSettings({
+        providers: {
+          ...settings.providers,
+          [provider]: {
+            ...settings.providers[provider],
+            customModels: [...customModels, normalized],
+          },
+        },
+      });
+      setCustomModelInputByProvider((existing) => ({
+        ...existing,
+        [provider]: "",
+      }));
+      setCustomModelErrorByProvider((existing) => ({
+        ...existing,
+        [provider]: null,
+      }));
+
+      const el = modelListRefs.current[provider];
+      if (!el) return;
+      const scrollToEnd = () => el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+      requestAnimationFrame(scrollToEnd);
+      const observer = new MutationObserver(() => {
+        scrollToEnd();
+        observer.disconnect();
+      });
+      observer.observe(el, { childList: true, subtree: true });
+      setTimeout(() => observer.disconnect(), 2_000);
+    },
+    [customModelInputByProvider, serverProviders, settings, updateSettings],
+  );
+
+  const removeCustomModel = useCallback(
+    (provider: ProviderKind, slug: string) => {
+      updateSettings({
+        providers: {
+          ...settings.providers,
+          [provider]: {
+            ...settings.providers[provider],
+            customModels: settings.providers[provider].customModels.filter(
+              (model) => model !== slug,
+            ),
+          },
+        },
+      });
+      setCustomModelErrorByProvider((existing) => ({
+        ...existing,
+        [provider]: null,
+      }));
+    },
+    [settings, updateSettings],
+  );
+
+  const providerCards = PROVIDER_SETTINGS.map((providerSettings) => {
+    const liveProvider = serverProviders.find(
+      (candidate) => candidate.provider === providerSettings.provider,
+    );
+    const providerConfig = settings.providers[providerSettings.provider];
+    const defaultProviderConfig = DEFAULT_UNIFIED_SETTINGS.providers[providerSettings.provider];
+    const statusKey = liveProvider?.status ?? (providerConfig.enabled ? "warning" : "disabled");
+    const summary = getProviderSummary(liveProvider);
+    const models: ReadonlyArray<ServerProviderModel> =
+      liveProvider?.models ??
+      providerConfig.customModels.map((slug) => ({
+        slug,
+        name: slug,
+        isCustom: true,
+        capabilities: null,
+      }));
+
+    return {
+      provider: providerSettings.provider,
+      title: providerSettings.title,
+      binaryPlaceholder: providerSettings.binaryPlaceholder,
+      binaryDescription: providerSettings.binaryDescription,
+      serverUrlPlaceholder: providerSettings.serverUrlPlaceholder,
+      serverUrlDescription: providerSettings.serverUrlDescription,
+      serverPasswordPlaceholder: providerSettings.serverPasswordPlaceholder,
+      serverPasswordDescription: providerSettings.serverPasswordDescription,
+      homePathKey: providerSettings.homePathKey,
+      homePlaceholder: providerSettings.homePlaceholder,
+      homeDescription: providerSettings.homeDescription,
+      binaryPathValue: providerConfig.binaryPath,
+      serverUrlValue: "serverUrl" in providerConfig ? providerConfig.serverUrl : "",
+      serverPasswordValue: "serverPassword" in providerConfig ? providerConfig.serverPassword : "",
+      isDirty: !Equal.equals(providerConfig, defaultProviderConfig),
+      liveProvider,
+      models,
+      providerConfig,
+      statusStyle: PROVIDER_STATUS_STYLES[statusKey],
+      summary,
+      versionLabel: getProviderVersionLabel(liveProvider?.version),
+    };
+  });
+
+  const lastCheckedAt =
+    serverProviders.length > 0
+      ? serverProviders.reduce(
+          (latest, provider) => (provider.checkedAt > latest ? provider.checkedAt : latest),
+          serverProviders[0]!.checkedAt,
+        )
+      : null;
 
   return (
     <SettingsPageContainer>
@@ -986,7 +1203,7 @@ export function GeneralSettingsPanel() {
                     textGenerationModelSelection: resolveAppModelSelectionState(
                       {
                         ...settings,
-                        textGenerationModelSelection: buildModelSelection({ provider, model }),
+                        textGenerationModelSelection: createModelSelection(provider, model),
                       },
                       serverProviders,
                     ),
@@ -1014,11 +1231,11 @@ export function GeneralSettingsPanel() {
                     textGenerationModelSelection: resolveAppModelSelectionState(
                       {
                         ...settings,
-                        textGenerationModelSelection: buildModelSelection({
-                          provider: textGenProvider,
-                          model: textGenModel,
-                          ...(nextOptions ? { options: nextOptions } : {}),
-                        }),
+                        textGenerationModelSelection: createModelSelection(
+                          textGenProvider,
+                          textGenModel,
+                          nextOptions,
+                        ),
                       },
                       serverProviders,
                     ),
@@ -1425,39 +1642,322 @@ export function ProviderSettingsPanel() {
                 } else {
                   updateProviderInstance(row, next);
                 }
-              }}
-              onDelete={row.isDefault ? undefined : () => deleteProviderInstance(row.instanceId)}
-              headerAction={headerAction}
-              hiddenModels={modelPreferences.hiddenModels}
-              favoriteModels={favoriteModels}
-              modelOrder={modelPreferences.modelOrder}
-              onHiddenModelsChange={(hiddenModels) =>
-                updateProviderModelPreferences(row.instanceId, {
-                  ...modelPreferences,
-                  hiddenModels,
-                })
-              }
-              onFavoriteModelsChange={(favoriteModels) =>
-                updateProviderFavoriteModels(row.instanceId, favoriteModels)
-              }
-              onModelOrderChange={(modelOrder) =>
-                updateProviderModelPreferences(row.instanceId, {
-                  ...modelPreferences,
-                  modelOrder,
-                })
-              }
-              onRunUpdate={
-                showInlineUpdateButton && updateCandidate
-                  ? () => {
-                      if (!canRunInlineUpdate) {
-                        return;
-                      }
-                      void runProviderUpdate(updateCandidate);
-                    }
-                  : undefined
-              }
-              isUpdating={showInlineUpdateButton ? isDriverUpdateRunning : undefined}
-            />
+              >
+                <CollapsibleContent>
+                  <div className="space-y-0">
+                    <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                      <label
+                        htmlFor={`provider-install-${providerCard.provider}-binary-path`}
+                        className="block"
+                      >
+                        <span className="text-xs font-medium text-foreground">
+                          {providerDisplayName} binary path
+                        </span>
+                        <Input
+                          id={`provider-install-${providerCard.provider}-binary-path`}
+                          className="mt-1.5"
+                          value={providerCard.binaryPathValue}
+                          onChange={(event) =>
+                            updateSettings({
+                              providers: {
+                                ...settings.providers,
+                                [providerCard.provider]: {
+                                  ...settings.providers[providerCard.provider],
+                                  binaryPath: event.target.value,
+                                },
+                              },
+                            })
+                          }
+                          placeholder={providerCard.binaryPlaceholder}
+                          spellCheck={false}
+                        />
+                        <span className="mt-1 block text-xs text-muted-foreground">
+                          {providerCard.binaryDescription}
+                        </span>
+                      </label>
+                    </div>
+
+                    {providerCard.serverUrlPlaceholder ? (
+                      <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                        <label
+                          htmlFor={`provider-install-${providerCard.provider}-server-url`}
+                          className="block"
+                        >
+                          <span className="text-xs font-medium text-foreground">
+                            {providerDisplayName} server URL
+                          </span>
+                          <Input
+                            id={`provider-install-${providerCard.provider}-server-url`}
+                            className="mt-1.5"
+                            value={providerCard.serverUrlValue}
+                            onChange={(event) =>
+                              updateSettings({
+                                providers: {
+                                  ...settings.providers,
+                                  [providerCard.provider]: {
+                                    ...settings.providers[providerCard.provider],
+                                    ...(providerCard.provider === "opencode"
+                                      ? { serverUrl: event.target.value }
+                                      : {}),
+                                  },
+                                },
+                              })
+                            }
+                            placeholder={providerCard.serverUrlPlaceholder}
+                            spellCheck={false}
+                          />
+                          {providerCard.serverUrlDescription ? (
+                            <span className="mt-1 block text-xs text-muted-foreground">
+                              {providerCard.serverUrlDescription}
+                            </span>
+                          ) : null}
+                        </label>
+                      </div>
+                    ) : null}
+
+                    {providerCard.serverPasswordPlaceholder ? (
+                      <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                        <label
+                          htmlFor={`provider-install-${providerCard.provider}-server-password`}
+                          className="block"
+                        >
+                          <span className="text-xs font-medium text-foreground">
+                            {providerDisplayName} server password
+                          </span>
+                          <Input
+                            id={`provider-install-${providerCard.provider}-server-password`}
+                            className="mt-1.5"
+                            type="password"
+                            autoComplete="off"
+                            value={providerCard.serverPasswordValue}
+                            onChange={(event) =>
+                              updateSettings({
+                                providers: {
+                                  ...settings.providers,
+                                  [providerCard.provider]: {
+                                    ...settings.providers[providerCard.provider],
+                                    ...(providerCard.provider === "opencode"
+                                      ? { serverPassword: event.target.value }
+                                      : {}),
+                                  },
+                                },
+                              })
+                            }
+                            placeholder={providerCard.serverPasswordPlaceholder}
+                            spellCheck={false}
+                          />
+                          {providerCard.serverPasswordDescription ? (
+                            <span className="mt-1 block text-xs text-muted-foreground">
+                              {providerCard.serverPasswordDescription}
+                            </span>
+                          ) : null}
+                        </label>
+                      </div>
+                    ) : null}
+
+                    {providerCard.homePathKey ? (
+                      <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                        <label
+                          htmlFor={`provider-install-${providerCard.homePathKey}`}
+                          className="block"
+                        >
+                          <span className="text-xs font-medium text-foreground">
+                            CODEX_HOME path
+                          </span>
+                          <Input
+                            id={`provider-install-${providerCard.homePathKey}`}
+                            className="mt-1.5"
+                            value={codexHomePath}
+                            onChange={(event) =>
+                              updateSettings({
+                                providers: {
+                                  ...settings.providers,
+                                  codex: {
+                                    ...settings.providers.codex,
+                                    homePath: event.target.value,
+                                  },
+                                },
+                              })
+                            }
+                            placeholder={providerCard.homePlaceholder}
+                            spellCheck={false}
+                          />
+                          {providerCard.homeDescription ? (
+                            <span className="mt-1 block text-xs text-muted-foreground">
+                              {providerCard.homeDescription}
+                            </span>
+                          ) : null}
+                        </label>
+                      </div>
+                    ) : null}
+
+                    {providerCard.provider === "claudeAgent" ? (
+                      <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                        <label htmlFor="provider-install-claudeAgent-launch-args" className="block">
+                          <span className="text-xs font-medium text-foreground">
+                            Launch arguments
+                          </span>
+                          <Input
+                            id="provider-install-claudeAgent-launch-args"
+                            className="mt-1.5"
+                            value={settings.providers.claudeAgent.launchArgs}
+                            onChange={(event) =>
+                              updateSettings({
+                                providers: {
+                                  ...settings.providers,
+                                  claudeAgent: {
+                                    ...settings.providers.claudeAgent,
+                                    launchArgs: event.target.value,
+                                  },
+                                },
+                              })
+                            }
+                            placeholder="e.g. --chrome"
+                            spellCheck={false}
+                          />
+                          <span className="mt-1 block text-xs text-muted-foreground">
+                            Additional CLI arguments passed to Claude Code on session start.
+                          </span>
+                        </label>
+                      </div>
+                    ) : null}
+
+                    <div className="border-t border-border/60 px-4 py-3 sm:px-5">
+                      <div className="text-xs font-medium text-foreground">Models</div>
+                      <div className="mt-1 text-xs text-muted-foreground">
+                        {providerCard.models.length} model
+                        {providerCard.models.length === 1 ? "" : "s"} available.
+                      </div>
+                      <div
+                        ref={(el) => {
+                          modelListRefs.current[providerCard.provider] = el;
+                        }}
+                        className="mt-2 max-h-40 overflow-y-auto pb-1"
+                      >
+                        {providerCard.models.map((model) => {
+                          const caps = model.capabilities;
+                          const capLabels: string[] = [];
+                          if (caps?.supportsFastMode) capLabels.push("Fast mode");
+                          if (caps?.supportsThinkingToggle) capLabels.push("Thinking");
+                          if (
+                            caps?.reasoningEffortLevels &&
+                            caps.reasoningEffortLevels.length > 0
+                          ) {
+                            capLabels.push("Reasoning");
+                          }
+                          const hasDetails = capLabels.length > 0 || model.name !== model.slug;
+
+                          return (
+                            <div
+                              key={`${providerCard.provider}:${model.slug}`}
+                              className="flex items-center gap-2 py-1"
+                            >
+                              <span className="min-w-0 truncate text-xs text-foreground/90">
+                                {model.name}
+                              </span>
+                              {hasDetails ? (
+                                <Tooltip>
+                                  <TooltipTrigger
+                                    render={
+                                      <button
+                                        type="button"
+                                        className="shrink-0 text-muted-foreground/40 transition-colors hover:text-muted-foreground"
+                                        aria-label={`Details for ${model.name}`}
+                                      />
+                                    }
+                                  >
+                                    <InfoIcon className="size-3" />
+                                  </TooltipTrigger>
+                                  <TooltipPopup side="top" className="max-w-56">
+                                    <div className="space-y-1">
+                                      <code className="block text-[11px] text-foreground">
+                                        {model.slug}
+                                      </code>
+                                      {capLabels.length > 0 ? (
+                                        <div className="flex flex-wrap gap-x-2 gap-y-0.5">
+                                          {capLabels.map((label) => (
+                                            <span
+                                              key={label}
+                                              className="text-[10px] text-muted-foreground"
+                                            >
+                                              {label}
+                                            </span>
+                                          ))}
+                                        </div>
+                                      ) : null}
+                                    </div>
+                                  </TooltipPopup>
+                                </Tooltip>
+                              ) : null}
+                              {model.isCustom ? (
+                                <div className="ml-auto flex shrink-0 items-center gap-1.5">
+                                  <span className="text-[10px] text-muted-foreground">custom</span>
+                                  <button
+                                    type="button"
+                                    className="text-muted-foreground transition-colors hover:text-foreground"
+                                    aria-label={`Remove ${model.slug}`}
+                                    onClick={() =>
+                                      removeCustomModel(providerCard.provider, model.slug)
+                                    }
+                                  >
+                                    <XIcon className="size-3" />
+                                  </button>
+                                </div>
+                              ) : null}
+                            </div>
+                          );
+                        })}
+                      </div>
+
+                      <div className="mt-3 flex flex-col gap-2 sm:flex-row">
+                        <Input
+                          id={`custom-model-${providerCard.provider}`}
+                          value={customModelInput}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setCustomModelInputByProvider((existing) => ({
+                              ...existing,
+                              [providerCard.provider]: value,
+                            }));
+                            if (customModelError) {
+                              setCustomModelErrorByProvider((existing) => ({
+                                ...existing,
+                                [providerCard.provider]: null,
+                              }));
+                            }
+                          }}
+                          onKeyDown={(event) => {
+                            if (event.key !== "Enter") return;
+                            event.preventDefault();
+                            addCustomModel(providerCard.provider);
+                          }}
+                          placeholder={
+                            providerCard.provider === "codex"
+                              ? "gpt-6.7-codex-ultra-preview"
+                              : providerCard.provider === "opencode"
+                                ? "openai/gpt-5"
+                                : "claude-sonnet-5-0"
+                          }
+                          spellCheck={false}
+                        />
+                        <Button
+                          className="shrink-0"
+                          variant="outline"
+                          onClick={() => addCustomModel(providerCard.provider)}
+                        >
+                          <PlusIcon className="size-3.5" />
+                          Add
+                        </Button>
+                      </div>
+
+                      {customModelError ? (
+                        <p className="mt-2 text-xs text-destructive">{customModelError}</p>
+                      ) : null}
+                    </div>
+                  </div>
+                </CollapsibleContent>
+              </Collapsible>
+            </div>
           );
         })}
       </SettingsSection>

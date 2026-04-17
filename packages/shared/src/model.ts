@@ -10,10 +10,9 @@ import {
   type GeminiModelOptions,
   type ModelCapabilities,
   type ModelSelection,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ProviderOptionDescriptor,
-  type ProviderOptionSelection,
+  type OpenCodeModelOptions,
+  type ProviderKind,
+  type ProviderModelOptions,
 } from "@t3tools/contracts";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -148,6 +147,22 @@ export function geminiModelOptionsFromEffortValue(
     };
   }
   return undefined;
+}
+
+export function mergeGeminiModelOptions(
+  modelOptions: GeminiModelOptions | null | undefined,
+  patch: GeminiModelOptions,
+): GeminiModelOptions {
+  if (patch.thinkingLevel !== undefined) {
+    const { thinkingBudget: _thinkingBudget, ...rest } = modelOptions ?? {};
+    return { ...rest, ...patch };
+  }
+  if (patch.thinkingBudget !== undefined) {
+    const { thinkingLevel: _thinkingLevel, ...rest } = modelOptions ?? {};
+    return { ...rest, ...patch };
+  }
+
+  return { ...modelOptions, ...patch };
 }
 
 export function getGeminiThinkingModelAlias(
@@ -396,6 +411,52 @@ export function normalizeGeminiModelOptionsWithCapabilities(
   return geminiModelOptionsFromEffortValue(effort);
 }
 
+function resolveLabeledOption(
+  options: ReadonlyArray<{ value: string; isDefault?: boolean | undefined }> | undefined,
+  raw: string | null | undefined,
+): string | undefined {
+  if (!options || options.length === 0) {
+    return raw ?? undefined;
+  }
+  if (raw && options.some((option) => option.value === raw)) {
+    return raw;
+  }
+  return options.find((option) => option.isDefault)?.value;
+}
+
+export function normalizeOpenCodeModelOptionsWithCapabilities(
+  caps: ModelCapabilities,
+  modelOptions: OpenCodeModelOptions | null | undefined,
+): OpenCodeModelOptions | undefined {
+  const variant = resolveLabeledOption(caps.variantOptions, trimOrNull(modelOptions?.variant));
+  const agent = resolveLabeledOption(caps.agentOptions, trimOrNull(modelOptions?.agent));
+  const nextOptions: OpenCodeModelOptions = {
+    ...(variant ? { variant } : {}),
+    ...(agent ? { agent } : {}),
+  };
+  return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
+}
+
+export function normalizeProviderModelOptionsWithCapabilities(
+  provider: ProviderKind,
+  caps: ModelCapabilities,
+  modelOptions: ProviderModelOptions[ProviderKind] | null | undefined,
+): ProviderModelOptions[ProviderKind] | undefined {
+  switch (provider) {
+    case "codex":
+      return normalizeCodexModelOptionsWithCapabilities(caps, modelOptions as CodexModelOptions);
+    case "claudeAgent":
+      return normalizeClaudeModelOptionsWithCapabilities(caps, modelOptions as ClaudeModelOptions);
+    case "gemini":
+      return normalizeGeminiModelOptionsWithCapabilities(caps, modelOptions as GeminiModelOptions);
+    case "opencode":
+      return normalizeOpenCodeModelOptionsWithCapabilities(
+        caps,
+        modelOptions as OpenCodeModelOptions,
+      );
+  }
+}
+
 export function isClaudeUltrathinkPrompt(text: string | null | undefined): boolean {
   return typeof text === "string" && /\bultrathink\b/i.test(text);
 }
@@ -475,23 +536,37 @@ export function trimOrNull<T extends string>(value: T | null | undefined): T | n
   return trimmed || null;
 }
 
-function cloneSelections(
-  selections: ReadonlyArray<ProviderOptionSelection>,
-): Array<ProviderOptionSelection> {
-  return selections.map(cloneSelection);
-}
-
 export function createModelSelection(
-  instanceId: ProviderInstanceId,
+  provider: ProviderKind,
   model: string,
-  options?: ReadonlyArray<ProviderOptionSelection> | null,
+  options?: ProviderModelOptions[ProviderKind] | undefined,
 ): ModelSelection {
-  const selections = options ? cloneSelections(options) : [];
-  const base: ModelSelection = {
-    instanceId,
-    model,
-  };
-  return selections.length > 0 ? { ...base, options: selections } : base;
+  switch (provider) {
+    case "codex":
+      return {
+        provider,
+        model,
+        ...(options ? { options: options as CodexModelOptions } : {}),
+      };
+    case "claudeAgent":
+      return {
+        provider,
+        model,
+        ...(options ? { options: options as ClaudeModelOptions } : {}),
+      };
+    case "gemini":
+      return {
+        provider,
+        model,
+        ...(options ? { options: options as GeminiModelOptions } : {}),
+      };
+    case "opencode":
+      return {
+        provider,
+        model,
+        ...(options ? { options: options as OpenCodeModelOptions } : {}),
+      };
+  }
 }
 
 /**

@@ -1,129 +1,68 @@
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
+import { Duration, Effect, Exit, Fiber, Layer, Schema, Scope } from "effect";
 import * as Semaphore from "effect/Semaphore";
 
 import {
   TextGenerationError,
   type ChatAttachment,
-  type ModelSelection,
-  type OpenCodeSettings,
+  type OpenCodeModelSelection,
 } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
-import { ServerConfig } from "../config.ts";
-import { resolveAttachmentPath } from "../attachmentStore.ts";
+import { ServerConfig } from "../../config.ts";
+import { resolveAttachmentPath } from "../../attachmentStore.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
-} from "./TextGenerationPrompts.ts";
-import { type TextGenerationShape } from "./TextGeneration.ts";
+} from "../Prompts.ts";
+import { type TextGenerationShape, TextGeneration } from "../Services/TextGeneration.ts";
 import {
   sanitizeCommitSubject,
   sanitizePrTitle,
   sanitizeThreadTitle,
-} from "./TextGenerationUtils.ts";
+  toJsonSchemaObject,
+} from "../Utils.ts";
 import {
-  OpenCodeRuntime,
+  createOpenCodeSdkClient,
   type OpenCodeServerConnection,
   type OpenCodeServerProcess,
-  openCodeRuntimeErrorDetail,
   parseOpenCodeModelSlug,
+  startOpenCodeServerProcess,
   toOpenCodeFileParts,
-} from "../provider/opencodeRuntime.ts";
+} from "../../provider/opencodeRuntime.ts";
 
-const OPENCODE_TEXT_GENERATION_IDLE_TTL = "30 seconds";
-
-function getOpenCodePromptErrorMessage(error: unknown): string | null {
-  if (!error || typeof error !== "object") {
-    return null;
-  }
-
-  const message =
-    "data" in error &&
-    error.data &&
-    typeof error.data === "object" &&
-    "message" in error.data &&
-    typeof error.data.message === "string"
-      ? error.data.message.trim()
-      : "";
-  if (message.length > 0) {
-    return message;
-  }
-
-  if ("name" in error && typeof error.name === "string") {
-    const name = error.name.trim();
-    return name.length > 0 ? name : null;
-  }
-
-  return null;
-}
-
-function getOpenCodeTextResponse(parts: ReadonlyArray<unknown> | undefined): string {
-  return (parts ?? [])
-    .flatMap((part) => {
-      if (!part || typeof part !== "object") {
-        return [];
-      }
-      if (!("type" in part) || part.type !== "text") {
-        return [];
-      }
-      if (!("text" in part) || typeof part.text !== "string") {
-        return [];
-      }
-      return [part.text];
-    })
-    .join("")
-    .trim();
-}
+const OPENCODE_TEXT_GENERATION_IDLE_TTL_MS = 30_000;
 
 interface SharedOpenCodeTextGenerationServerState {
   server: OpenCodeServerProcess | null;
-  /**
-   * The scope that owns the shared server's lifetime. Closing this scope
-   * terminates the OpenCode child process and interrupts any fibers the
-   * runtime forked during startup. We don't hold a `close()` function on
-   * the server handle anymore — the scope is the only lifecycle handle.
-   */
-  serverScope: Scope.Closeable | null;
   binaryPath: string | null;
   activeRequests: number;
   idleCloseFiber: Fiber.Fiber<void, never> | null;
 }
 
-export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration")(function* (
-  openCodeSettings: OpenCodeSettings,
-  environment: NodeJS.ProcessEnv = process.env,
-) {
+const makeOpenCodeTextGeneration = Effect.gen(function* () {
   const serverConfig = yield* ServerConfig;
-  const openCodeRuntime = yield* OpenCodeRuntime;
+  const serverSettingsService = yield* ServerSettingsService;
   const idleFiberScope = yield* Effect.acquireRelease(Scope.make(), (scope) =>
     Scope.close(scope, Exit.void),
   );
   const sharedServerMutex = yield* Semaphore.make(1);
   const sharedServerState: SharedOpenCodeTextGenerationServerState = {
     server: null,
-    serverScope: null,
     binaryPath: null,
     activeRequests: 0,
     idleCloseFiber: null,
   };
 
-  const closeSharedServer = Effect.fn("closeSharedServer")(function* () {
-    const scope = sharedServerState.serverScope;
-    sharedServerState.server = null;
-    sharedServerState.serverScope = null;
-    sharedServerState.binaryPath = null;
-    if (scope !== null) {
-      yield* Scope.close(scope, Exit.void).pipe(Effect.ignore);
+  const closeSharedServer = (server: OpenCodeServerProcess) => {
+    if (sharedServerState.server === server) {
+      sharedServerState.server = null;
+      sharedServerState.binaryPath = null;
     }
-  });
+    server.close();
+  };
 
   const cancelIdleCloseFiber = Effect.fn("cancelIdleCloseFiber")(function* () {
     const idleCloseFiber = sharedServerState.idleCloseFiber;
@@ -137,15 +76,15 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     server: OpenCodeServerProcess,
   ) {
     yield* cancelIdleCloseFiber();
-    const fiber = yield* Effect.sleep(OPENCODE_TEXT_GENERATION_IDLE_TTL).pipe(
+    const fiber = yield* Effect.sleep(Duration.millis(OPENCODE_TEXT_GENERATION_IDLE_TTL_MS)).pipe(
       Effect.andThen(
         sharedServerMutex.withPermit(
-          Effect.gen(function* () {
+          Effect.sync(() => {
             if (sharedServerState.server !== server || sharedServerState.activeRequests > 0) {
               return;
             }
             sharedServerState.idleCloseFiber = null;
-            yield* closeSharedServer();
+            closeSharedServer(server);
           }),
         ),
       ),
@@ -172,7 +111,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             sharedServerState.binaryPath !== input.binaryPath &&
             sharedServerState.activeRequests === 0
           ) {
-            yield* closeSharedServer();
+            closeSharedServer(existingServer);
           } else {
             if (sharedServerState.binaryPath !== input.binaryPath) {
               yield* Effect.logWarning(
@@ -188,54 +127,20 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           }
         }
 
-        // Create a fresh scope that owns this shared server. The runtime
-        // will attach its child-process and fiber finalizers to this scope;
-        // closing it kills the server and interrupts those fibers.
-        //
-        // The `Scope.make` / spawn / record-or-close transitions run inside
-        // `uninterruptibleMask` so an interrupt arriving between any two
-        // steps can't orphan the scope (and the child process attached to
-        // it) before we either close it on failure or hand ownership to
-        // `sharedServerState`. `restore` keeps the actual spawn
-        // interruptible; an interrupt during the spawn is captured by
-        // `Effect.exit` and drives us through the failure branch that
-        // closes the fresh scope.
-        return yield* Effect.uninterruptibleMask((restore) =>
-          Effect.gen(function* () {
-            const serverScope = yield* Scope.make();
-            const startedExit = yield* Effect.exit(
-              restore(
-                openCodeRuntime
-                  .startOpenCodeServerProcess({
-                    binaryPath: input.binaryPath,
-                    environment,
-                  })
-                  .pipe(
-                    Effect.provideService(Scope.Scope, serverScope),
-                    Effect.mapError(
-                      (cause) =>
-                        new TextGenerationError({
-                          operation: input.operation,
-                          detail: openCodeRuntimeErrorDetail(cause),
-                          cause,
-                        }),
-                    ),
-                  ),
-              ),
-            );
-            if (startedExit._tag === "Failure") {
-              yield* Scope.close(serverScope, Exit.void).pipe(Effect.ignore);
-              return yield* Effect.failCause(startedExit.cause);
-            }
+        const server = yield* Effect.tryPromise({
+          try: () => startOpenCodeServerProcess({ binaryPath: input.binaryPath }),
+          catch: (cause) =>
+            new TextGenerationError({
+              operation: input.operation,
+              detail: cause instanceof Error ? cause.message : "Failed to start OpenCode server.",
+              cause,
+            }),
+        });
 
-            const server = startedExit.value;
-            sharedServerState.server = server;
-            sharedServerState.serverScope = serverScope;
-            sharedServerState.binaryPath = input.binaryPath;
-            sharedServerState.activeRequests = 1;
-            return server;
-          }),
-        );
+        sharedServerState.server = server;
+        sharedServerState.binaryPath = input.binaryPath;
+        sharedServerState.activeRequests = 1;
+        return server;
       }),
     );
 
@@ -252,15 +157,17 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       }),
     );
 
-  // Module-level finalizer: on layer shutdown, cancel the idle close fiber
-  // and close the shared server scope. Consumers therefore cannot leak
-  // the shared OpenCode server by forgetting to call anything.
   yield* Effect.addFinalizer(() =>
     sharedServerMutex.withPermit(
       Effect.gen(function* () {
         yield* cancelIdleCloseFiber();
+        const server = sharedServerState.server;
+        sharedServerState.server = null;
+        sharedServerState.binaryPath = null;
         sharedServerState.activeRequests = 0;
-        yield* closeSharedServer();
+        if (server !== null) {
+          server.close();
+        }
       }),
     ),
   );
@@ -274,7 +181,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     readonly cwd: string;
     readonly prompt: string;
     readonly outputSchemaJson: S;
-    readonly modelSelection: ModelSelection;
+    readonly modelSelection: OpenCodeModelSelection;
     readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   }) {
     const parsedModel = parseOpenCodeModelSlug(input.modelSelection.model);
@@ -285,6 +192,26 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       });
     }
 
+    const settings = yield* serverSettingsService.getSettings.pipe(
+      Effect.map(
+        (value) =>
+          value.providers?.opencode ?? {
+            enabled: true,
+            binaryPath: "opencode",
+            serverUrl: "",
+            serverPassword: "",
+            customModels: [],
+          },
+      ),
+      Effect.orElseSucceed(() => ({
+        enabled: true,
+        binaryPath: "opencode",
+        serverUrl: "",
+        serverPassword: "",
+        customModels: [],
+      })),
+    );
+
     const fileParts = toOpenCodeFileParts({
       attachments: input.attachments,
       resolveAttachmentPath: (attachment) =>
@@ -294,11 +221,11 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     const runAgainstServer = (server: Pick<OpenCodeServerConnection, "url">) =>
       Effect.tryPromise({
         try: async () => {
-          const client = openCodeRuntime.createOpenCodeSdkClient({
+          const client = createOpenCodeSdkClient({
             baseUrl: server.url,
             directory: input.cwd,
-            ...(openCodeSettings.serverUrl.length > 0 && openCodeSettings.serverPassword
-              ? { serverPassword: openCodeSettings.serverPassword }
+            ...(settings.serverUrl.length > 0 && settings.serverPassword
+              ? { serverPassword: settings.serverPassword }
               : {}),
           });
           const session = await client.session.create({
@@ -308,52 +235,50 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           if (!session.data) {
             throw new Error("OpenCode session.create returned no session payload.");
           }
-          const selectedAgent = getModelSelectionStringOptionValue(input.modelSelection, "agent");
-          const selectedVariant = getModelSelectionStringOptionValue(
-            input.modelSelection,
-            "variant",
-          );
 
           const result = await client.session.prompt({
             sessionID: session.data.id,
             model: parsedModel,
-            ...(selectedAgent ? { agent: selectedAgent } : {}),
-            ...(selectedVariant ? { variant: selectedVariant } : {}),
+            ...(input.modelSelection.options?.agent
+              ? { agent: input.modelSelection.options.agent }
+              : {}),
+            ...(input.modelSelection.options?.variant
+              ? { variant: input.modelSelection.options.variant }
+              : {}),
+            format: {
+              type: "json_schema",
+              schema: toJsonSchemaObject(input.outputSchemaJson) as Record<string, unknown>,
+            },
             parts: [{ type: "text", text: input.prompt }, ...fileParts],
           });
-          const info = result.data?.info;
-          const errorMessage = getOpenCodePromptErrorMessage(info?.error);
-          if (errorMessage) {
-            throw new Error(errorMessage);
+          const structured = result.data?.info?.structured;
+          if (structured === undefined) {
+            throw new Error("OpenCode returned no structured output.");
           }
-          const rawText = getOpenCodeTextResponse(result.data?.parts);
-          if (rawText.length === 0) {
-            throw new Error("OpenCode returned empty output.");
-          }
-          return rawText;
+          return structured;
         },
         catch: (cause) =>
           new TextGenerationError({
             operation: input.operation,
-            detail: openCodeRuntimeErrorDetail(cause),
+            detail:
+              cause instanceof Error ? cause.message : "OpenCode text generation request failed.",
             cause,
           }),
       });
 
-    const rawOutput =
-      openCodeSettings.serverUrl.length > 0
-        ? yield* runAgainstServer({ url: openCodeSettings.serverUrl })
+    const structuredOutput =
+      settings.serverUrl.length > 0
+        ? yield* runAgainstServer({ url: settings.serverUrl })
         : yield* Effect.acquireUseRelease(
             acquireSharedServer({
-              binaryPath: openCodeSettings.binaryPath,
+              binaryPath: settings.binaryPath,
               operation: input.operation,
             }),
             runAgainstServer,
             releaseSharedServer,
           );
 
-    const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(input.outputSchemaJson));
-    return yield* decodeOutput(extractJsonObject(rawOutput)).pipe(
+    return yield* Schema.decodeUnknownEffect(input.outputSchemaJson)(structuredOutput).pipe(
       Effect.catchTag("SchemaError", (cause) =>
         Effect.fail(
           new TextGenerationError({
@@ -369,6 +294,13 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const generateCommitMessage: TextGenerationShape["generateCommitMessage"] = Effect.fn(
     "OpenCodeTextGeneration.generateCommitMessage",
   )(function* (input) {
+    if (input.modelSelection.provider !== "opencode") {
+      return yield* new TextGenerationError({
+        operation: "generateCommitMessage",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const { prompt, outputSchema } = buildCommitMessagePrompt({
       branch: input.branch,
       stagedSummary: input.stagedSummary,
@@ -395,6 +327,13 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const generatePrContent: TextGenerationShape["generatePrContent"] = Effect.fn(
     "OpenCodeTextGeneration.generatePrContent",
   )(function* (input) {
+    if (input.modelSelection.provider !== "opencode") {
+      return yield* new TextGenerationError({
+        operation: "generatePrContent",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const { prompt, outputSchema } = buildPrContentPrompt({
       baseBranch: input.baseBranch,
       headBranch: input.headBranch,
@@ -419,6 +358,13 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const generateBranchName: TextGenerationShape["generateBranchName"] = Effect.fn(
     "OpenCodeTextGeneration.generateBranchName",
   )(function* (input) {
+    if (input.modelSelection.provider !== "opencode") {
+      return yield* new TextGenerationError({
+        operation: "generateBranchName",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const { prompt, outputSchema } = buildBranchNamePrompt({
       message: input.message,
       attachments: input.attachments,
@@ -440,6 +386,13 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const generateThreadTitle: TextGenerationShape["generateThreadTitle"] = Effect.fn(
     "OpenCodeTextGeneration.generateThreadTitle",
   )(function* (input) {
+    if (input.modelSelection.provider !== "opencode") {
+      return yield* new TextGenerationError({
+        operation: "generateThreadTitle",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const { prompt, outputSchema } = buildThreadTitlePrompt({
       message: input.message,
       attachments: input.attachments,
@@ -465,3 +418,5 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     generateThreadTitle,
   } satisfies TextGenerationShape;
 });
+
+export const OpenCodeTextGenerationLive = Layer.effect(TextGeneration, makeOpenCodeTextGeneration);
