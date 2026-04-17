@@ -1,6 +1,12 @@
-import { ServerSettings, type ServerSettingsPatch } from "@t3tools/contracts";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import {
+  type ClaudeModelOptions,
+  type CodexModelOptions,
+  type GeminiModelOptions,
+  type ModelSelection,
+  ServerSettings,
+  type ServerSettingsPatch,
+} from "@t3tools/contracts";
+import { Schema } from "effect";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
 import { createModelSelection } from "./model.ts";
@@ -99,7 +105,37 @@ export function applyServerSettingsPatch(
       });
 
   return {
-    ...nextWithReplacements,
-    textGenerationModelSelection: createModelSelection(instanceId, model, options),
+    ...next,
+    textGenerationModelSelection: (() => {
+      const provider = selectionPatch.provider ?? current.textGenerationModelSelection.provider;
+      const model = selectionPatch.model ?? current.textGenerationModelSelection.model;
+
+      switch (provider) {
+        case "codex":
+          return {
+            provider,
+            model,
+            ...(selectionPatch.options
+              ? { options: selectionPatch.options as CodexModelOptions }
+              : {}),
+          } satisfies ModelSelection;
+        case "claudeAgent":
+          return {
+            provider,
+            model,
+            ...(selectionPatch.options
+              ? { options: selectionPatch.options as ClaudeModelOptions }
+              : {}),
+          } satisfies ModelSelection;
+        case "gemini":
+          return {
+            provider,
+            model,
+            ...(selectionPatch.options
+              ? { options: selectionPatch.options as GeminiModelOptions }
+              : {}),
+          } satisfies ModelSelection;
+      }
+    })(),
   };
 }

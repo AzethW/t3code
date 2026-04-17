@@ -10,9 +10,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 
-export const PROVIDER_CACHE_IDS = ["codex", "claudeAgent", "gemini"] as const satisfies ReadonlyArray<
-  ServerProvider["provider"]
->;
+export const PROVIDER_CACHE_IDS = [
+  "codex",
+  "claudeAgent",
+  "gemini",
+] as const satisfies ReadonlyArray<ServerProvider["provider"]>;
 
 const decodeProviderStatusCache = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ServerProviderSchema),
