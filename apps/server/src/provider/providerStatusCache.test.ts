@@ -96,14 +96,20 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
   );
 
   it("hydrates cached provider status while preserving current settings-derived models", () => {
-    const cachedCodex = makeProvider(CODEX_DRIVER, {
+    const cachedCodex = makeProvider("codex", {
       checkedAt: "2026-04-10T12:00:00.000Z",
       models: [
         {
           slug: "gpt-5-mini",
           name: "GPT-5 Mini",
           isCustom: false,
-          capabilities: emptyCapabilities,
+          capabilities: {
+            reasoningEffortLevels: [],
+            supportsFastMode: false,
+            supportsThinkingToggle: false,
+            contextWindowOptions: [],
+            promptInjectedEffortLevels: [],
+          },
         },
       ],
       message: "Cached message",
@@ -141,7 +147,13 @@ it.layer(NodeServices.layer)("providerStatusCache", (it) => {
             slug: "gpt-5-mini",
             name: "GPT-5 Mini",
             isCustom: false,
-            capabilities: emptyCapabilities,
+            capabilities: {
+              reasoningEffortLevels: [],
+              supportsFastMode: false,
+              supportsThinkingToggle: false,
+              contextWindowOptions: [],
+              promptInjectedEffortLevels: [],
+            },
           },
         ],
         installed: cachedCodex.installed,

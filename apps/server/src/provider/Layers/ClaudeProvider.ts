@@ -1,10 +1,12 @@
-import {
-  type ClaudeSettings,
-  type ModelCapabilities,
-  type ModelSelection,
-  ProviderDriverKind,
-  type ServerProviderModel,
-  type ServerProviderSlashCommand,
+import type {
+  ClaudeSettings,
+  ClaudeModelSelection,
+  ModelCapabilities,
+  ServerProvider,
+  ServerProviderModel,
+  ServerProviderAuth,
+  ServerProviderSlashCommand,
+  ServerProviderState,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -137,6 +139,23 @@ const BUILT_IN_MODELS: ReadonlyArray<ServerProviderModel> = [
     }),
   },
   {
+    slug: "claude-opus-4-5",
+    name: "Claude Opus 4.5",
+    isCustom: false,
+    capabilities: {
+      reasoningEffortLevels: [
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High", isDefault: true },
+        { value: "max", label: "Max" },
+      ],
+      supportsFastMode: true,
+      supportsThinkingToggle: false,
+      contextWindowOptions: [],
+      promptInjectedEffortLevels: [],
+    } satisfies ModelCapabilities,
+  },
+  {
     slug: "claude-sonnet-4-6",
     name: "Claude Sonnet 4.6",
     isCustom: false,
@@ -205,17 +224,170 @@ export function getClaudeModelCapabilities(model: string | null | undefined): Mo
   );
 }
 
-export function resolveClaudeEffort(
-  caps: ModelCapabilities,
-  raw: string | null | undefined,
-): string | undefined {
-  const descriptors = getProviderOptionDescriptors({
-    caps,
-    ...(raw ? { selections: [{ id: "effort", value: raw }] } : {}),
-  });
-  const effortDescriptor = descriptors.find((descriptor) => descriptor.id === "effort");
-  const value = getProviderOptionCurrentValue(effortDescriptor);
-  return typeof value === "string" ? value : undefined;
+export function resolveClaudeApiModelId(modelSelection: ClaudeModelSelection): string {
+  switch (modelSelection.options?.contextWindow) {
+    case "1m":
+      return `${modelSelection.model}[1m]`;
+    default:
+      return modelSelection.model;
+  }
+}
+export function parseClaudeAuthStatusFromOutput(result: CommandResult): {
+  readonly status: Exclude<ServerProviderState, "disabled">;
+  readonly auth: Pick<ServerProviderAuth, "status">;
+  readonly message?: string;
+} {
+  const lowerOutput = `${result.stdout}\n${result.stderr}`.toLowerCase();
+
+  if (
+    lowerOutput.includes("unknown command") ||
+    lowerOutput.includes("unrecognized command") ||
+    lowerOutput.includes("unexpected argument")
+  ) {
+    return {
+      status: "warning",
+      auth: { status: "unknown" },
+      message:
+        "Claude Agent authentication status command is unavailable in this version of Claude.",
+    };
+  }
+
+  if (
+    lowerOutput.includes("not logged in") ||
+    lowerOutput.includes("login required") ||
+    lowerOutput.includes("authentication required") ||
+    lowerOutput.includes("run `claude login`") ||
+    lowerOutput.includes("run claude login")
+  ) {
+    return {
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message: "Claude is not authenticated. Run `claude auth login` and try again.",
+    };
+  }
+
+  const parsedAuth = (() => {
+    const trimmed = result.stdout.trim();
+    if (!trimmed || (!trimmed.startsWith("{") && !trimmed.startsWith("["))) {
+      return { attemptedJsonParse: false as const, auth: undefined as boolean | undefined };
+    }
+    try {
+      return {
+        attemptedJsonParse: true as const,
+        auth: extractAuthBoolean(JSON.parse(trimmed)),
+      };
+    } catch {
+      return { attemptedJsonParse: false as const, auth: undefined as boolean | undefined };
+    }
+  })();
+
+  if (parsedAuth.auth === true) {
+    return { status: "ready", auth: { status: "authenticated" } };
+  }
+  if (parsedAuth.auth === false) {
+    return {
+      status: "error",
+      auth: { status: "unauthenticated" },
+      message: "Claude is not authenticated. Run `claude auth login` and try again.",
+    };
+  }
+  if (parsedAuth.attemptedJsonParse) {
+    return {
+      status: "warning",
+      auth: { status: "unknown" },
+      message:
+        "Could not verify Claude authentication status from JSON output (missing auth marker).",
+    };
+  }
+  if (result.code === 0) {
+    return { status: "ready", auth: { status: "authenticated" } };
+  }
+
+  const detail = detailFromResult(result);
+  return {
+    status: "warning",
+    auth: { status: "unknown" },
+    message: detail
+      ? `Could not verify Claude authentication status. ${detail}`
+      : "Could not verify Claude authentication status.",
+  };
+}
+
+// ── Subscription type detection ─────────────────────────────────────
+//
+// The SDK probe returns typed `AccountInfo.subscriptionType` directly.
+// This walker is a best-effort fallback for the `claude auth status`
+// JSON output whose shape is not guaranteed.
+
+/** Keys that directly hold a subscription/plan identifier. */
+const SUBSCRIPTION_TYPE_KEYS = [
+  "subscriptionType",
+  "subscription_type",
+  "plan",
+  "tier",
+  "planType",
+  "plan_type",
+] as const;
+
+/** Keys whose value may be a nested object containing subscription info. */
+const SUBSCRIPTION_CONTAINER_KEYS = ["account", "subscription", "user", "billing"] as const;
+const AUTH_METHOD_KEYS = ["authMethod", "auth_method"] as const;
+const AUTH_METHOD_CONTAINER_KEYS = ["auth", "account", "session"] as const;
+
+/** Lift an unknown value into `Option<string>` if it is a non-empty string. */
+const asNonEmptyString = (v: unknown): Option.Option<string> =>
+  typeof v === "string" && v.length > 0 ? Option.some(v) : Option.none();
+
+/** Lift an unknown value into `Option<Record>` if it is a plain object. */
+const asRecord = (v: unknown): Option.Option<Record<string, unknown>> =>
+  typeof v === "object" && v !== null && !globalThis.Array.isArray(v)
+    ? Option.some(v as Record<string, unknown>)
+    : Option.none();
+
+/**
+ * Walk an unknown parsed JSON value looking for a subscription/plan
+ * identifier, returning the first match as an `Option`.
+ */
+function findSubscriptionType(value: unknown): Option.Option<string> {
+  if (globalThis.Array.isArray(value)) {
+    return Option.firstSomeOf(value.map(findSubscriptionType));
+  }
+
+  return asRecord(value).pipe(
+    Option.flatMap((record) => {
+      const direct = Option.firstSomeOf(
+        SUBSCRIPTION_TYPE_KEYS.map((key) => asNonEmptyString(record[key])),
+      );
+      if (Option.isSome(direct)) return direct;
+
+      return Option.firstSomeOf(
+        SUBSCRIPTION_CONTAINER_KEYS.map((key) =>
+          asRecord(record[key]).pipe(Option.flatMap(findSubscriptionType)),
+        ),
+      );
+    }),
+  );
+}
+
+function findAuthMethod(value: unknown): Option.Option<string> {
+  if (globalThis.Array.isArray(value)) {
+    return Option.firstSomeOf(value.map(findAuthMethod));
+  }
+
+  return asRecord(value).pipe(
+    Option.flatMap((record) => {
+      const direct = Option.firstSomeOf(
+        AUTH_METHOD_KEYS.map((key) => asNonEmptyString(record[key])),
+      );
+      if (Option.isSome(direct)) return direct;
+
+      return Option.firstSomeOf(
+        AUTH_METHOD_CONTAINER_KEYS.map((key) =>
+          asRecord(record[key]).pipe(Option.flatMap(findAuthMethod)),
+        ),
+      );
+    }),
+  );
 }
 
 /**

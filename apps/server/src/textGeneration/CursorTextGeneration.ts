@@ -1,32 +1,77 @@
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
+import { Effect, Layer, Option, Ref, Schema } from "effect";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
-import { type CursorSettings, type ModelSelection } from "@t3tools/contracts";
+import { CursorModelSelection } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
 import { TextGenerationError } from "@t3tools/contracts";
-import { type ThreadTitleGenerationResult, type TextGenerationShape } from "./TextGeneration.ts";
+import {
+  type ThreadTitleGenerationResult,
+  type TextGenerationShape,
+  TextGeneration,
+} from "../Services/TextGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
-} from "./TextGenerationPrompts.ts";
-import {
-  sanitizeCommitSubject,
-  sanitizePrTitle,
-  sanitizeThreadTitle,
-} from "./TextGenerationUtils.ts";
+} from "../Prompts.ts";
+import { sanitizeCommitSubject, sanitizePrTitle, sanitizeThreadTitle } from "../Utils.ts";
 import {
   applyCursorAcpModelSelection,
   makeCursorAcpRuntime,
-} from "../provider/acp/CursorAcpSupport.ts";
+} from "../../provider/acp/CursorAcpSupport.ts";
+import { ServerSettingsService } from "../../serverSettings.ts";
 
 const CURSOR_TIMEOUT_MS = 180_000;
+
+function extractJsonObject(raw: string): string {
+  const trimmed = raw.trim();
+  if (trimmed.length === 0) {
+    return trimmed;
+  }
+
+  const start = trimmed.indexOf("{");
+  if (start < 0) {
+    return trimmed;
+  }
+
+  let depth = 0;
+  let inString = false;
+  let escaping = false;
+  for (let index = start; index < trimmed.length; index += 1) {
+    const char = trimmed[index];
+    if (inString) {
+      if (escaping) {
+        escaping = false;
+      } else if (char === "\\") {
+        escaping = true;
+      } else if (char === '"') {
+        inString = false;
+      }
+      continue;
+    }
+
+    if (char === '"') {
+      inString = true;
+      continue;
+    }
+
+    if (char === "{") {
+      depth += 1;
+      continue;
+    }
+
+    if (char === "}") {
+      depth -= 1;
+      if (depth === 0) {
+        return trimmed.slice(start, index + 1);
+      }
+    }
+  }
+
+  return trimmed.slice(start);
+}
 
 function mapCursorAcpError(
   operation:
@@ -53,15 +98,9 @@ function isTextGenerationError(error: unknown): error is TextGenerationError {
   );
 }
 
-/**
- * Build a Cursor text-generation closure bound to a specific `CursorSettings`
- * payload. See `makeCodexAdapter` for the overall per-instance rationale.
- */
-export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(function* (
-  cursorSettings: CursorSettings,
-  environment: NodeJS.ProcessEnv = process.env,
-) {
+const makeCursorTextGeneration = Effect.gen(function* () {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const serverSettingsService = yield* Effect.service(ServerSettingsService);
 
   const runCursorJson = <S extends Schema.Top>({
     operation,
@@ -78,13 +117,17 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     cwd: string;
     prompt: string;
     outputSchemaJson: S;
-    modelSelection: ModelSelection;
+    modelSelection: CursorModelSelection;
   }): Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]> =>
     Effect.gen(function* () {
+      const cursorSettings = yield* Effect.map(
+        serverSettingsService.getSettings,
+        (settings) => settings.providers.cursor,
+      ).pipe(Effect.catch(() => Effect.undefined));
+
       const outputRef = yield* Ref.make("");
       const runtime = yield* makeCursorAcpRuntime({
         cursorSettings,
-        environment,
         childProcessSpawner: commandSpawner,
         cwd,
         clientInfo: { name: "t3-code-git-text", version: "0.0.0" },
@@ -108,7 +151,7 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         yield* applyCursorAcpModelSelection({
           runtime,
           model: modelSelection.model,
-          selections: modelSelection.options,
+          modelOptions: modelSelection.options,
           mapError: ({ cause, configId, step }) =>
             mapCursorAcpError(
               operation,
@@ -154,8 +197,9 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
         });
       }
 
-      const decodeOutput = Schema.decodeEffect(Schema.fromJsonString(outputSchemaJson));
-      return yield* decodeOutput(extractJsonObject(rawResult)).pipe(
+      return yield* Schema.decodeEffect(Schema.fromJsonString(outputSchemaJson))(
+        extractJsonObject(rawResult),
+      ).pipe(
         Effect.catchTag("SchemaError", (cause) =>
           Effect.fail(
             new TextGenerationError({
@@ -185,6 +229,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       includeBranch: input.includeBranch === true,
     });
 
+    if (input.modelSelection.provider !== "cursor") {
+      return yield* new TextGenerationError({
+        operation: "generateCommitMessage",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const generated = yield* runCursorJson({
       operation: "generateCommitMessage",
       cwd: input.cwd,
@@ -213,6 +264,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       diffPatch: input.diffPatch,
     });
 
+    if (input.modelSelection.provider !== "cursor") {
+      return yield* new TextGenerationError({
+        operation: "generatePrContent",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const generated = yield* runCursorJson({
       operation: "generatePrContent",
       cwd: input.cwd,
@@ -235,6 +293,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       attachments: input.attachments,
     });
 
+    if (input.modelSelection.provider !== "cursor") {
+      return yield* new TextGenerationError({
+        operation: "generateBranchName",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const generated = yield* runCursorJson({
       operation: "generateBranchName",
       cwd: input.cwd,
@@ -256,6 +321,13 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       attachments: input.attachments,
     });
 
+    if (input.modelSelection.provider !== "cursor") {
+      return yield* new TextGenerationError({
+        operation: "generateThreadTitle",
+        detail: "Invalid model selection.",
+      });
+    }
+
     const generated = yield* runCursorJson({
       operation: "generateThreadTitle",
       cwd: input.cwd,
@@ -276,3 +348,5 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
     generateThreadTitle,
   } satisfies TextGenerationShape;
 });
+
+export const CursorTextGenerationLive = Layer.effect(TextGeneration, makeCursorTextGeneration);

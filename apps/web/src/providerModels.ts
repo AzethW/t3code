@@ -1,8 +1,7 @@
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
-  defaultInstanceIdForDriver,
-  ProviderDriverKind,
+  type CursorModelOptions,
   type ModelCapabilities,
   type ProviderInstanceId,
   type ServerProvider,
@@ -11,7 +10,10 @@ import {
 import {
   EMPTY_MODEL_CAPABILITIES,
   geminiCapabilitiesForModel,
+  hasEffortLevel,
   normalizeModelSlug,
+  resolveContextWindow,
+  trimOrNull,
 } from "@t3tools/shared/model";
 
 function hasDeclaredCapabilities(capabilities: ModelCapabilities): boolean {
@@ -109,4 +111,31 @@ export function getDefaultServerModel(
     DEFAULT_MODEL_BY_PROVIDER[provider] ??
     DEFAULT_MODEL
   );
+}
+
+export function normalizeCursorModelOptionsWithCapabilities(
+  caps: ModelCapabilities,
+  modelOptions: CursorModelOptions | null | undefined,
+): CursorModelOptions | undefined {
+  const reasoning = trimOrNull(modelOptions?.reasoning);
+  const reasoningValue =
+    reasoning && hasEffortLevel(caps, reasoning)
+      ? (reasoning as CursorModelOptions["reasoning"])
+      : undefined;
+  const fastMode =
+    caps.supportsFastMode && typeof modelOptions?.fastMode === "boolean"
+      ? modelOptions.fastMode
+      : undefined;
+  const thinking =
+    caps.supportsThinkingToggle && typeof modelOptions?.thinking === "boolean"
+      ? modelOptions.thinking
+      : undefined;
+  const contextWindow = resolveContextWindow(caps, modelOptions?.contextWindow);
+  const nextOptions: CursorModelOptions = {
+    ...(reasoningValue ? { reasoning: reasoningValue } : {}),
+    ...(fastMode !== undefined ? { fastMode } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(contextWindow ? { contextWindow } : {}),
+  };
+  return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
 }

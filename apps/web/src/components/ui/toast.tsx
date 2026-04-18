@@ -44,20 +44,6 @@ export type ThreadToastData = {
   onClose?: (() => void) | undefined;
   dismissAfterVisibleMs?: number;
   hideCopyButton?: boolean;
-  secondaryActionProps?: ComponentPropsWithoutRef<"button">;
-  secondaryActionVariant?:
-    | "default"
-    | "destructive"
-    | "destructive-outline"
-    | "ghost"
-    | "link"
-    | "outline"
-    | "secondary";
-  /** Optional extra body shown after toggling “Show details” (e.g. a list of pending RPCs). */
-  expandableContent?: ReactNode;
-  expandableLabels?: { expand?: string; collapse?: string };
-  /** When set with `expandableContent`, the summary + label act as one text disclosure (no separate chevron row). */
-  expandableDescriptionTrigger?: boolean;
   actionLayout?: "inline" | "stacked-end";
   actionVariant?:
     | "default"
@@ -545,8 +531,9 @@ function Toasts({ position = "top-right" }: { position: ToastPosition }) {
             visibleIndex,
             visibleToastLayout.items.length,
           );
-          const bodyDescriptor = deriveToastBodyDescriptor(toast);
-          const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
+          const stackedActionLayout =
+            toast.actionProps !== undefined && toast.data?.actionLayout === "stacked-end";
+          const actionVariant = toast.data?.actionVariant ?? "default";
 
           return (
             <Toast.Root
@@ -639,23 +626,52 @@ function Toasts({ position = "top-right" }: { position: ToastPosition }) {
               </div>
               <Toast.Content
                 className={cn(
-                  // `overflow-x: clip` avoids the CSS quirk where pairing `hidden` + `y: visible`
-                  // forces `y` to `auto`. Expandable detail panels can extend below without being cut off.
-                  "pointer-events-auto min-h-0 overflow-y-visible pl-3.5 text-sm transition-opacity duration-250 [overflow-x:clip] data-expanded:opacity-100",
+                  "pointer-events-auto overflow-hidden px-3.5 text-sm transition-opacity duration-250 data-expanded:opacity-100",
                   stackedActionLayout
-                    ? "flex flex-col gap-2 py-2.5 pr-3.5"
-                    : cn("py-3", "flex items-center justify-between gap-1.5", inlineContentEndPad),
+                    ? "flex flex-col gap-2 py-2.5"
+                    : "flex items-center justify-between gap-1.5 py-3",
                   hideCollapsedContent &&
                     "not-data-expanded:pointer-events-none not-data-expanded:opacity-0",
                 )}
               >
-                <ToastBodyContent
-                  {...bodyDescriptor}
-                  actionProps={toast.actionProps}
-                  toastData={toast.data}
-                  toastDescription={toast.description}
-                  toastType={toast.type}
-                />
+                <div className="flex min-w-0 flex-1 gap-2">
+                  {Icon && (
+                    <div
+                      className="[&>svg]:h-lh [&>svg]:w-4 [&_svg]:pointer-events-none [&_svg]:shrink-0"
+                      data-slot="toast-icon"
+                    >
+                      <Icon className="in-data-[type=loading]:animate-spin in-data-[type=error]:text-destructive in-data-[type=info]:text-info in-data-[type=success]:text-success in-data-[type=warning]:text-warning in-data-[type=loading]:opacity-80" />
+                    </div>
+                  )}
+
+                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <Toast.Title
+                        className="min-w-0 wrap-break-word font-medium"
+                        data-slot="toast-title"
+                      />
+                      {toast.type === "error" &&
+                        typeof toast.description === "string" &&
+                        !toast.data?.hideCopyButton && <CopyErrorButton text={toast.description} />}
+                    </div>
+                    <Toast.Description
+                      className="min-w-0 select-text wrap-break-word text-muted-foreground"
+                      data-slot="toast-description"
+                    />
+                  </div>
+                </div>
+                {toast.actionProps && (
+                  <Toast.Action
+                    className={cn(
+                      buttonVariants({ size: "xs", variant: actionVariant }),
+                      "shrink-0",
+                      stackedActionLayout && "self-end",
+                    )}
+                    data-slot="toast-action"
+                  >
+                    {toast.actionProps.children}
+                  </Toast.Action>
+                )}
               </Toast.Content>
             </Toast.Root>
           );
@@ -686,8 +702,9 @@ function AnchoredToasts() {
           .map((toast) => {
             const tooltipStyle = toast.data?.tooltipStyle ?? false;
             const positionerProps = toast.positionerProps;
-            const bodyDescriptor = deriveToastBodyDescriptor(toast);
-            const { stackedActionLayout, inlineContentEndPad } = bodyDescriptor;
+            const stackedActionLayout =
+              toast.actionProps !== undefined && toast.data?.actionLayout === "stacked-end";
+            const actionVariant = toast.data?.actionVariant ?? "default";
 
             if (!positionerProps?.anchor) {
               return null;
@@ -716,20 +733,50 @@ function AnchoredToasts() {
                       <Toast.Title data-slot="toast-title" />
                     </Toast.Content>
                   ) : (
-                    <>
-                      <div className={toastCornerDismissClass}>
-                        <button
-                          aria-label="Dismiss notification"
-                          className={toastCornerOrbClass}
-                          data-slot="toast-close"
-                          onClick={() =>
-                            handleToastDismissClick(
-                              anchoredToastManager,
-                              toast.id,
-                              toast.data?.onClose,
-                            )
-                          }
-                          type="button"
+                    <Toast.Content
+                      className={cn(
+                        "pointer-events-auto overflow-hidden px-3.5 text-sm",
+                        stackedActionLayout
+                          ? "flex flex-col gap-2 py-2.5"
+                          : "flex items-center justify-between gap-1.5 py-3",
+                      )}
+                    >
+                      <div className="flex min-w-0 flex-1 gap-2">
+                        {Icon && (
+                          <div
+                            className="[&>svg]:h-lh [&>svg]:w-4 [&_svg]:pointer-events-none [&_svg]:shrink-0"
+                            data-slot="toast-icon"
+                          >
+                            <Icon className="in-data-[type=loading]:animate-spin in-data-[type=error]:text-destructive in-data-[type=info]:text-info in-data-[type=success]:text-success in-data-[type=warning]:text-warning in-data-[type=loading]:opacity-80" />
+                          </div>
+                        )}
+
+                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                          <div className="flex items-center gap-1">
+                            <Toast.Title
+                              className="min-w-0 wrap-break-word font-medium"
+                              data-slot="toast-title"
+                            />
+                            {toast.type === "error" &&
+                              typeof toast.description === "string" &&
+                              !toast.data?.hideCopyButton && (
+                                <CopyErrorButton text={toast.description} />
+                              )}
+                          </div>
+                          <Toast.Description
+                            className="min-w-0 select-text wrap-break-word text-muted-foreground"
+                            data-slot="toast-description"
+                          />
+                        </div>
+                      </div>
+                      {toast.actionProps && (
+                        <Toast.Action
+                          className={cn(
+                            buttonVariants({ size: "xs", variant: actionVariant }),
+                            "shrink-0",
+                            stackedActionLayout && "self-end",
+                          )}
+                          data-slot="toast-action"
                         >
                           <XIcon className="size-3" strokeWidth={2.25} />
                         </button>

@@ -133,7 +133,7 @@ function resetComposerDraftStore() {
 }
 
 function modelSelection(
-  provider: "codex" | "claudeAgent" | "gemini",
+  provider: "codex" | "claudeAgent" | "gemini" | "cursor",
   model: string,
   options?: Record<string, string | boolean | undefined>,
 ): ModelSelection {
@@ -1051,6 +1051,33 @@ describe("composerDraftStore modelSelection", () => {
     );
   });
 
+  it("keeps explicit Cursor reset overrides on the selection", () => {
+    const store = useComposerDraftStore.getState();
+
+    store.setModelSelection(
+      threadRef,
+      modelSelection("cursor", "claude-opus-4-6", {
+        reasoning: "xhigh",
+        fastMode: true,
+        thinking: false,
+      }),
+    );
+
+    store.setProviderModelOptions(threadRef, "cursor", {
+      reasoning: "medium",
+      fastMode: false,
+      thinking: true,
+    });
+
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider.cursor).toEqual(
+      modelSelection("cursor", "claude-opus-4-6", {
+        reasoning: "medium",
+        fastMode: false,
+        thinking: true,
+      }),
+    );
+  });
+
   it("stores Gemini thinking options on the current model selection", () => {
     const store = useComposerDraftStore.getState();
 
@@ -1073,6 +1100,33 @@ describe("composerDraftStore modelSelection", () => {
     expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.gemini).toEqual(
       modelSelection("gemini", "gemini-3.1-pro-preview", {
         thinkingLevel: "LOW",
+      }),
+    );
+  });
+
+  it("preserves the selected Cursor model when only traits change", () => {
+    const store = useComposerDraftStore.getState();
+
+    store.setProviderModelOptions(
+      threadRef,
+      "cursor",
+      {
+        reasoning: "high",
+      },
+      {
+        model: "gpt-5.4",
+        persistSticky: true,
+      },
+    );
+
+    expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider.cursor).toEqual(
+      modelSelection("cursor", "gpt-5.4", {
+        reasoning: "high",
+      }),
+    );
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.cursor).toEqual(
+      modelSelection("cursor", "gpt-5.4", {
+        reasoning: "high",
       }),
     );
   });
@@ -1265,7 +1319,7 @@ describe("composerDraftStore sticky composer settings", () => {
     const store = useComposerDraftStore.getState();
 
     store.setStickyModelSelection(
-      modelSelection(CURSOR_DRIVER, "gpt-5.4", {
+      modelSelection("cursor", "gpt-5.4", {
         reasoning: undefined,
         fastMode: undefined,
         thinking: undefined,
@@ -1273,9 +1327,9 @@ describe("composerDraftStore sticky composer settings", () => {
       }),
     );
 
-    expect(
-      useComposerDraftStore.getState().stickyModelSelectionByProvider[CURSOR_INSTANCE],
-    ).toEqual(modelSelection(CURSOR_DRIVER, "gpt-5.4"));
+    expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.cursor).toEqual(
+      modelSelection("cursor", "gpt-5.4"),
+    );
     expect(useComposerDraftStore.getState().stickyActiveProvider).toBe("cursor");
   });
 

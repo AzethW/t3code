@@ -1,8 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
-  DEFAULT_MODEL,
-  ProviderDriverKind,
-  ProviderInstanceId,
+  DEFAULT_MODEL_BY_PROVIDER,
+  type GeminiModelOptions,
   type ModelCapabilities,
 } from "@t3tools/contracts";
 
@@ -20,10 +19,14 @@ import {
   hasContextWindowOption,
   hasEffortLevel,
   isClaudeUltrathinkPrompt,
+  mergeGeminiModelOptions,
   normalizeClaudeModelOptionsWithCapabilities,
   normalizeCodexModelOptionsWithCapabilities,
   normalizeGeminiModelOptionsWithCapabilities,
   normalizeModelSlug,
+  resolveContextWindow,
+  resolveEffort,
+  resolveApiModelId,
   resolveModelSlugForProvider,
   resolveSelectableModel,
   trimOrNull,
@@ -117,18 +120,16 @@ describe("normalizeModelSlug", () => {
 
 describe("resolveModelSlugForProvider", () => {
   it("returns defaults when the model is missing", () => {
-    expect(resolveModelSlugForProvider(ProviderDriverKind.make("codex"), undefined)).toBe(
-      DEFAULT_MODEL,
-    );
-    expect(resolveModelSlugForProvider(ProviderDriverKind.make("ollama"), undefined)).toBe(
-      DEFAULT_MODEL,
+    expect(resolveModelSlugForProvider("codex", undefined)).toBe(DEFAULT_MODEL_BY_PROVIDER.codex);
+    expect(resolveModelSlugForProvider("claudeAgent", undefined)).toBe(
+      DEFAULT_MODEL_BY_PROVIDER.claudeAgent,
     );
   });
 
   it("preserves normalized unknown models", () => {
-    expect(
-      resolveModelSlugForProvider(ProviderDriverKind.make("codex"), "custom/internal-model"),
-    ).toBe("custom/internal-model");
+    expect(resolveModelSlugForProvider("codex", "custom/internal-model")).toBe(
+      "custom/internal-model",
+    );
   });
 });
 
@@ -380,6 +381,32 @@ describe("Gemini helpers", () => {
     expect(geminiModelOptionsFromEffortValue("HIGH")).toEqual({ thinkingLevel: "HIGH" });
     expect(geminiModelOptionsFromEffortValue("512")).toEqual({ thinkingBudget: 512 });
     expect(geminiModelOptionsFromEffortValue("bogus")).toBeUndefined();
+  });
+
+  it("merges Gemini model options while clearing incompatible thinking fields", () => {
+    expect(
+      mergeGeminiModelOptions(
+        {
+          thinkingBudget: 0,
+        },
+        { thinkingLevel: "LOW" },
+      ),
+    ).toEqual({
+      thinkingLevel: "LOW",
+    });
+
+    expect(
+      mergeGeminiModelOptions(
+        {
+          thinkingLevel: "HIGH",
+          keepFutureOption: true,
+        } as GeminiModelOptions,
+        { thinkingBudget: 512 },
+      ),
+    ).toMatchObject({
+      thinkingBudget: 512,
+      keepFutureOption: true,
+    });
   });
 
   it("builds Gemini thinking aliases only for matching model families", () => {

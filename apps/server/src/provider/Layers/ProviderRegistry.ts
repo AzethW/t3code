@@ -41,45 +41,80 @@ import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
 import { ServerConfig } from "../../config.ts";
-import type { ClaudeProviderShape } from "../Services/ClaudeProvider.ts";
+import { ClaudeProviderLive } from "./ClaudeProvider.ts";
+import { CodexProviderLive } from "./CodexProvider.ts";
+import { CursorProviderLive } from "./CursorProvider.ts";
+import { GeminiProviderLive } from "./GeminiProvider.ts";
+import { OpenCodeProviderLive } from "./OpenCodeProvider.ts";
 import { ClaudeProvider } from "../Services/ClaudeProvider.ts";
-import type { CodexProviderShape } from "../Services/CodexProvider.ts";
 import { CodexProvider } from "../Services/CodexProvider.ts";
-import type { GeminiProviderShape } from "../Services/GeminiProvider.ts";
+import { CursorProvider } from "../Services/CursorProvider.ts";
 import { GeminiProvider } from "../Services/GeminiProvider.ts";
-import type { OpenCodeProviderShape } from "../Services/OpenCodeProvider.ts";
 import { OpenCodeProvider } from "../Services/OpenCodeProvider.ts";
 import { ProviderRegistry, type ProviderRegistryShape } from "../Services/ProviderRegistry.ts";
 import {
   hydrateCachedProvider,
-  orderProviderSnapshots,
   PROVIDER_CACHE_IDS,
+  orderProviderSnapshots,
   readProviderStatusCache,
   resolveProviderStatusCachePath,
   writeProviderStatusCache,
 } from "../providerStatusCache.ts";
-import { ClaudeProviderLive } from "./ClaudeProvider.ts";
-import { CodexProviderLive } from "./CodexProvider.ts";
-import { GeminiProviderLive } from "./GeminiProvider.ts";
-import { OpenCodeProviderLive } from "./OpenCodeProvider.ts";
+
+type ProviderSnapshotSource = {
+  readonly provider: ProviderKind;
+  readonly getSnapshot: Effect.Effect<ServerProvider>;
+  readonly refresh: Effect.Effect<ServerProvider>;
+  readonly streamChanges: Stream.Stream<ServerProvider>;
+};
 
 const loadProviders = (
-  codexProvider: CodexProviderShape,
-  claudeProvider: ClaudeProviderShape,
-  geminiProvider: GeminiProviderShape,
-  openCodeProvider: OpenCodeProviderShape,
-): Effect.Effect<readonly [ServerProvider, ServerProvider, ServerProvider, ServerProvider]> =>
-  Effect.all(
-    [
-      codexProvider.getSnapshot,
-      claudeProvider.getSnapshot,
-      geminiProvider.getSnapshot,
-      openCodeProvider.getSnapshot,
-    ],
-    {
-      concurrency: "unbounded",
-    },
-  );
+  providerSources: ReadonlyArray<ProviderSnapshotSource>,
+): Effect.Effect<ReadonlyArray<ServerProvider>> =>
+  Effect.forEach(providerSources, (providerSource) => providerSource.getSnapshot, {
+    concurrency: "unbounded",
+  });
+
+const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
+  (model.capabilities?.reasoningEffortLevels.length ?? 0) > 0 ||
+  model.capabilities?.supportsFastMode === true ||
+  model.capabilities?.supportsThinkingToggle === true ||
+  (model.capabilities?.contextWindowOptions.length ?? 0) > 0 ||
+  (model.capabilities?.promptInjectedEffortLevels.length ?? 0) > 0;
+
+const mergeProviderModels = (
+  previousModels: ReadonlyArray<ServerProvider["models"][number]>,
+  nextModels: ReadonlyArray<ServerProvider["models"][number]>,
+): ReadonlyArray<ServerProvider["models"][number]> => {
+  if (nextModels.length === 0 && previousModels.length > 0) {
+    return previousModels;
+  }
+
+  const previousBySlug = new Map(previousModels.map((model) => [model.slug, model] as const));
+  const mergedModels = nextModels.map((model) => {
+    const previousModel = previousBySlug.get(model.slug);
+    if (!previousModel || hasModelCapabilities(model) || !hasModelCapabilities(previousModel)) {
+      return model;
+    }
+    return {
+      ...model,
+      capabilities: previousModel.capabilities,
+    };
+  });
+  const nextSlugs = new Set(nextModels.map((model) => model.slug));
+  return [...mergedModels, ...previousModels.filter((model) => !nextSlugs.has(model.slug))];
+};
+
+export const mergeProviderSnapshot = (
+  previousProvider: ServerProvider | undefined,
+  nextProvider: ServerProvider,
+): ServerProvider =>
+  !previousProvider
+    ? nextProvider
+    : {
+        ...nextProvider,
+        models: mergeProviderModels(previousProvider.models, nextProvider.models),
+      };
 
 const hasModelCapabilities = (model: ServerProvider["models"][number]): boolean =>
   (model.capabilities?.optionDescriptors?.length ?? 0) > 0;
@@ -147,50 +182,7 @@ export const haveProvidersChanged = (
   nextProviders: ReadonlyArray<ServerProvider>,
 ): boolean => !Equal.equals(previousProviders, nextProviders);
 
-const correlateSnapshotWithSource = (
-  source: ProviderSnapshotSource,
-  snapshot: ServerProvider,
-): Effect.Effect<ServerProvider> => {
-  if (snapshot.instanceId !== source.instanceId) {
-    return Effect.die(
-      new Error(
-        `Provider snapshot instance mismatch: source '${source.instanceId}' emitted '${snapshot.instanceId}'.`,
-      ),
-    );
-  }
-  if (snapshot.driver !== source.driverKind) {
-    return Effect.die(
-      new Error(
-        `Provider snapshot driver mismatch for instance '${source.instanceId}': source '${source.driverKind}' emitted '${snapshot.driver}'.`,
-      ),
-    );
-  }
-  return Effect.succeed(snapshot);
-};
-
-/**
- * Key a snapshot for aggregation and persistence. Snapshot sources
- * must be correlated by instance id before reaching this map; missing
- * identities are defects, not runtime routing fallbacks.
- */
-const snapshotInstanceKey = (provider: ServerProvider): ProviderInstanceId => {
-  return provider.instanceId;
-};
-
-// Project a live `ProviderInstance` into the aggregator's consumption
-// shape. Each call re-captures the instance's `snapshot` closures, so
-// after `ProviderInstanceRegistry` rebuilds an instance (e.g. because
-// its settings changed), a fresh source rides the new PubSub instead
-// of a closed one.
-const buildSnapshotSource = (instance: ProviderInstance): ProviderSnapshotSource => ({
-  instanceId: instance.instanceId,
-  driverKind: instance.driverKind,
-  getSnapshot: instance.snapshot.getSnapshot,
-  refresh: instance.snapshot.refresh,
-  streamChanges: instance.snapshot.streamChanges,
-});
-
-export const ProviderRegistryLive = Layer.effect(
+const ProviderRegistryLiveBase = Layer.effect(
   ProviderRegistry,
   Effect.gen(function* () {
     const codexProvider = yield* CodexProvider;
@@ -201,20 +193,48 @@ export const ProviderRegistryLive = Layer.effect(
     const fileSystem = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
 
-    // Aggregator PubSub — consumers (WS gateway, etc.) subscribe here for
-    // coalesced updates across every instance.
+    const cursorProvider = yield* CursorProvider;
+
+    const providerSources = [
+      {
+        provider: "codex",
+        getSnapshot: codexProvider.getSnapshot,
+        refresh: codexProvider.refresh,
+        streamChanges: codexProvider.streamChanges,
+      },
+      {
+        provider: "claudeAgent",
+        getSnapshot: claudeProvider.getSnapshot,
+        refresh: claudeProvider.refresh,
+        streamChanges: claudeProvider.streamChanges,
+      },
+      {
+        provider: "gemini",
+        getSnapshot: geminiProvider.getSnapshot,
+        refresh: geminiProvider.refresh,
+        streamChanges: geminiProvider.streamChanges,
+      },
+      {
+        provider: "opencode",
+        getSnapshot: openCodeProvider.getSnapshot,
+        refresh: openCodeProvider.refresh,
+        streamChanges: openCodeProvider.streamChanges,
+      },
+      {
+        provider: "cursor",
+        getSnapshot: cursorProvider.getSnapshot,
+        refresh: cursorProvider.refresh,
+        streamChanges: cursorProvider.streamChanges,
+      },
+    ] satisfies ReadonlyArray<ProviderSnapshotSource>;
+    const activeProviders = PROVIDER_CACHE_IDS;
     const changesPubSub = yield* Effect.acquireRelease(
       PubSub.unbounded<ReadonlyArray<ServerProvider>>(),
       PubSub.shutdown,
     );
-    const fallbackProviders = yield* loadProviders(
-      codexProvider,
-      claudeProvider,
-      geminiProvider,
-      openCodeProvider,
-    );
+    const fallbackProviders = yield* loadProviders(providerSources);
     const cachePathByProvider = new Map(
-      PROVIDER_CACHE_IDS.map(
+      activeProviders.map(
         (provider) =>
           [
             provider,
@@ -228,47 +248,24 @@ export const ProviderRegistryLive = Layer.effect(
     const fallbackByProvider = new Map(
       fallbackProviders.map((provider) => [provider.provider, provider] as const),
     );
+
     const cachedProviders = yield* Effect.forEach(
-      bootSources,
-      (source) =>
-        Effect.gen(function* () {
-          // One cache file per configured instance. For the default
-          // instance of a built-in kind the path equals `<kind>.json` —
-          // identical to the legacy filename. We still require the cache
-          // payload to carry matching instance id + driver kind; old
-          // identity-less payloads are discarded and the awaited refresh
-          // below repopulates the cache.
-          const filePath = yield* resolveProviderStatusCachePath({
-            cacheDir: config.providerStatusCacheDir,
-            instanceId: source.instanceId,
-          }).pipe(Effect.provideService(Path.Path, path));
-          const fallbackProvider = fallbackByInstance.get(source.instanceId);
-          if (fallbackProvider === undefined) {
-            return undefined;
-          }
-          return yield* readProviderStatusCache(filePath).pipe(
-            Effect.provideService(FileSystem.FileSystem, fileSystem),
-            Effect.flatMap((cachedProvider) => {
-              if (cachedProvider === undefined) {
-                return Effect.void.pipe(Effect.as(undefined as ServerProvider | undefined));
-              }
-              const correlation = {
-                cachedProvider,
-                fallbackProvider,
-              } as const;
-              if (!isCachedProviderCorrelated(correlation)) {
-                return Effect.logWarning("provider status cache identity mismatch, ignoring", {
-                  path: filePath,
-                  instanceId: source.instanceId,
-                  cachedInstanceId: cachedProvider.instanceId ?? null,
-                  driver: source.driverKind,
-                  cachedDriver: cachedProvider.driver ?? null,
-                }).pipe(Effect.as(undefined as ServerProvider | undefined));
-              }
-              return Effect.succeed(hydrateCachedProvider(correlation));
-            }),
-          );
-        }),
+      activeProviders,
+      (provider) => {
+        const filePath = cachePathByProvider.get(provider)!;
+        const fallbackProvider = fallbackByProvider.get(provider)!;
+        return readProviderStatusCache(filePath).pipe(
+          Effect.provideService(FileSystem.FileSystem, fileSystem),
+          Effect.map((cachedProvider) =>
+            cachedProvider === undefined
+              ? undefined
+              : hydrateCachedProvider({
+                  cachedProvider,
+                  fallbackProvider,
+                }),
+          ),
+        );
+      },
       { concurrency: "unbounded" },
     ).pipe(
       Effect.map((providers) =>
@@ -356,14 +353,10 @@ export const ProviderRegistryLive = Layer.effect(
           );
           const updatedKeys = new Set<ProviderInstanceId>();
 
-          for (const provider of nextProvidersWithUpdateState) {
-            const key = snapshotInstanceKey(provider);
-            updatedKeys.add(key);
+          for (const provider of nextProviders) {
             mergedProviders.set(
-              key,
-              options?.replace === true
-                ? provider
-                : mergeProviderSnapshot(mergedProviders.get(key), provider),
+              provider.provider,
+              mergeProviderSnapshot(mergedProviders.get(provider.provider), provider),
             );
           }
 
@@ -400,280 +393,40 @@ export const ProviderRegistryLive = Layer.effect(
     });
 
     const refresh = Effect.fn("refresh")(function* (provider?: ProviderKind) {
-      switch (provider) {
-        case "codex":
-          return yield* codexProvider.refresh.pipe(
-            Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-          );
-        case "claudeAgent":
-          return yield* claudeProvider.refresh.pipe(
-            Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-          );
-        case "gemini":
-          return yield* geminiProvider.refresh.pipe(
-            Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-          );
-        case "opencode":
-          return yield* openCodeProvider.refresh.pipe(
-            Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-          );
-        default:
-          return yield* Effect.all(
-            [
-              codexProvider.refresh.pipe(
-                Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-              ),
-              claudeProvider.refresh.pipe(
-                Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-              ),
-              geminiProvider.refresh.pipe(
-                Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-              ),
-              openCodeProvider.refresh.pipe(
-                Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
-              ),
-            ],
-            {
-              concurrency: "unbounded",
-              discard: true,
-            },
-          ).pipe(Effect.andThen(Ref.get(providersRef)));
+      if (provider) {
+        const providerSource = providerSources.find((candidate) => candidate.provider === provider);
+        if (!providerSource) {
+          return yield* Ref.get(providersRef);
+        }
+        return yield* providerSource.refresh.pipe(
+          Effect.flatMap((nextProvider) => syncProvider(nextProvider)),
+        );
       }
+
+      return yield* Effect.forEach(
+        providerSources,
+        (providerSource) => providerSource.refresh.pipe(Effect.flatMap(syncProvider)),
+        {
+          concurrency: "unbounded",
+          discard: true,
+        },
+      ).pipe(Effect.andThen(Ref.get(providersRef)));
     });
 
-    const refreshAll = Effect.fn("refreshAll")(function* () {
-      const sources = yield* getLiveSources;
-      return yield* Effect.forEach(sources, (source) => refreshOneSource(source), {
+    yield* Effect.forEach(
+      providerSources,
+      (providerSource) =>
+        Stream.runForEach(providerSource.streamChanges, (provider) => syncProvider(provider)).pipe(
+          Effect.forkScoped,
+        ),
+      {
         concurrency: "unbounded",
         discard: true,
-      }).pipe(Effect.andThen(Ref.get(providersRef)));
-    });
-
-    const refresh = Effect.fn("refresh")(function* (provider?: ProviderDriverKind) {
-      if (provider === undefined) {
-        return yield* refreshAll();
-      }
-      // Kind-scoped refreshes target the default instance for that driver.
-      const defaultInstanceId = defaultInstanceIdForDriver(provider);
-      const sources = yield* getLiveSources;
-      const providerSource = sources.find(
-        (candidate) => candidate.instanceId === defaultInstanceId,
-      );
-      if (!providerSource) {
-        return yield* Ref.get(providersRef);
-      }
-      return yield* refreshOneSource(providerSource);
-    });
-
-    const refreshInstance = Effect.fn("refreshInstance")(function* (
-      instanceId: ProviderInstanceId,
-    ) {
-      const sources = yield* getLiveSources;
-      const providerSource = sources.find((candidate) => candidate.instanceId === instanceId);
-      if (!providerSource) {
-        return yield* Ref.get(providersRef);
-      }
-      return yield* refreshOneSource(providerSource);
-    });
-
-    const getProviderMaintenanceCapabilitiesForInstance = Effect.fn(
-      "getProviderMaintenanceCapabilitiesForInstance",
-    )(function* (instanceId: ProviderInstanceId, provider: ProviderDriverKind) {
-      const instance = Array.from((yield* Ref.get(liveSubsRef)).values()).find(
-        (candidate) => candidate.instanceId === instanceId,
-      );
-      return (
-        instance?.snapshot.maintenanceCapabilities ??
-        makeManualProviderMaintenanceCapabilities(provider)
-      );
-    });
-
-    /**
-     * Diff the aggregator's live-source set against the current
-     * `ProviderInstanceRegistry` and:
-     *   - subscribe to each newly-added or rebuilt instance's
-     *     `streamChanges` (so periodic + enrichment refreshes land in
-     *     `providersRef`);
-     *   - force-refresh each newly-added/rebuilt instance and feed the
-     *     result directly into `providersRef`, bypassing the PubSub
-     *     attachment race that otherwise drops the initial probe;
-     *   - prune `providersRef` of instances that no longer exist.
-     *
-     * Initial refreshes are awaited in parallel rather than forked, so
-     * callers (layer build; `streamChanges` watcher) see fully-probed
-     * state on return. This matters for layer build in particular:
-     * consumers reading `getProviders` immediately after layer build
-     * expect the probe to have already landed.
-     *
-     * Per-instance subscription fibers are not tracked explicitly. When
-     * a rebuilt instance's old child scope closes, its PubSub shuts
-     * down and our `Stream.runForEach` fiber exits naturally.
-     */
-    const syncLiveSources = syncSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        const instances = yield* instanceRegistry.listInstances;
-        const unavailableProviders = yield* instanceRegistry.listUnavailable;
-        const nextByInstance = new Map<ProviderInstanceId, ProviderInstance>(
-          instances.map((instance) => [instance.instanceId, instance] as const),
-        );
-        const knownInstanceIds = new Set<ProviderInstanceId>(nextByInstance.keys());
-        for (const provider of unavailableProviders) {
-          knownInstanceIds.add(snapshotInstanceKey(provider));
-        }
-        const previousSubs = yield* Ref.get(liveSubsRef);
-
-        // Carry over subscriptions for instances whose identity is
-        // unchanged (reconcile treated them as no-op). Instances that
-        // disappeared, or were rebuilt with a different reference,
-        // fall through to the "newly-added" branch below.
-        const carriedOver = new Map<ProviderInstanceId, ProviderInstance>();
-        for (const [instanceId, previousInstance] of previousSubs) {
-          const nextInstance = nextByInstance.get(instanceId);
-          if (nextInstance !== undefined && nextInstance === previousInstance) {
-            carriedOver.set(instanceId, previousInstance);
-          }
-        }
-
-        // Collect new/rebuilt instances in `nextByInstance` insertion
-        // order (which preserves settings-author order).
-        const newlyAdded: Array<readonly [ProviderInstanceId, ProviderInstance]> = [];
-        for (const [instanceId, instance] of nextByInstance) {
-          if (carriedOver.has(instanceId)) {
-            continue;
-          }
-          newlyAdded.push([instanceId, instance] as const);
-        }
-
-        // Fork long-lived subscriptions to each new/rebuilt instance's
-        // change stream BEFORE kicking off refreshes — if the driver's
-        // own initial probe (line 140 in `makeManagedServerProvider`)
-        // wins the refreshSemaphore race, its PubSub publish must land
-        // in an active subscriber or the result is dropped.
-        for (const [, instance] of newlyAdded) {
-          const source = buildSnapshotSource(instance);
-          yield* Stream.runForEach(source.streamChanges, (provider) =>
-            correlateSnapshotWithSource(source, provider).pipe(Effect.flatMap(syncProvider)),
-          ).pipe(Effect.forkScoped);
-        }
-
-        // Force-refresh every new/rebuilt instance in parallel and wait
-        // for them all to complete. The refresh's result is piped
-        // directly into `syncProvider`, so `providersRef` is populated
-        // deterministically by the time this block returns — regardless
-        // of PubSub subscription timing. Failures are logged and
-        // swallowed so one bad driver can't wedge the whole registry.
-        yield* Effect.forEach(
-          newlyAdded,
-          ([, instance]) =>
-            refreshOneSource(buildSnapshotSource(instance)).pipe(Effect.ignoreCause({ log: true })),
-          { concurrency: "unbounded", discard: true },
-        );
-        yield* upsertProviders(unavailableProviders, {
-          persist: false,
-          replace: true,
-        });
-
-        const nextSubs = new Map(carriedOver);
-        for (const [instanceId, instance] of newlyAdded) {
-          nextSubs.set(instanceId, instance);
-        }
-        yield* Ref.set(liveSubsRef, nextSubs);
-
-        // Drop aggregator state for instances that have disappeared —
-        // otherwise the UI would keep rendering ghosts.
-        const [previousProviders, providers] = yield* Ref.modify(
-          providersRef,
-          (previousProviders) => {
-            const providers = orderProviderSnapshots(
-              previousProviders.filter((provider) =>
-                knownInstanceIds.has(snapshotInstanceKey(provider)),
-              ),
-            );
-            return [[previousProviders, providers] as const, providers];
-          },
-        );
-        if (haveProvidersChanged(previousProviders, providers)) {
-          yield* PubSub.publish(changesPubSub, providers);
-        }
-        yield* Ref.update(maintenanceActionStatesRef, (previous) => {
-          const next = new Map(previous);
-          for (const instanceId of previous.keys()) {
-            if (!knownInstanceIds.has(instanceId)) {
-              next.delete(instanceId);
-            }
-          }
-          return next;
-        });
-      }),
+      },
     );
-    const syncLiveSourcesAndContinue = syncLiveSources.pipe(
-      Effect.catchCause((cause) => {
-        if (Cause.hasInterruptsOnly(cause)) {
-          return Effect.interrupt;
-        }
-        return Effect.logError(
-          "provider registry instance sync failed; keeping subscription alive",
-          {
-            cause: Cause.pretty(cause),
-          },
-        );
-      }),
+    yield* loadProviders(providerSources).pipe(
+      Effect.flatMap((providers) => upsertProviders(providers, { publish: false })),
     );
-
-    // Seed `providersRef` with the boot-time fallback snapshots so
-    // consumers calling `getProviders` immediately after layer build see
-    // a populated list — even before the first `syncLiveSources` refresh
-    // resolves. Cached snapshots (already in `providersRef`) merge with
-    // these via `upsertProviders` so on-disk state wins where present
-    // and pending fallbacks fill the gaps.
-    yield* upsertProviders(fallbackProviders, { publish: false });
-    // Subscribe to registry mutations BEFORE running the initial sync.
-    // `subscribeChanges` acquires the dequeue synchronously in this
-    // fibre; the subscription is active the instant this `yield*`
-    // returns. Forking the consumer loop later cannot lose a publish
-    // because no publish can reach a not-yet-subscribed dequeue.
-    //
-    // (Contrast with the pre-fix code that did
-    // `Stream.runForEach(instanceRegistry.streamChanges, …).pipe(Effect.forkScoped)`.
-    // `Stream.fromPubSub` defers `PubSub.subscribe` to stream start,
-    // and `forkScoped` only schedules the fibre — so a reconcile that
-    // published between "fibre scheduled" and "fibre starts running"
-    // was dropped, which made any settings change that replaced an
-    // instance never propagate to the aggregator's `providersRef`.)
-    // Subscribe to registry mutations BEFORE running the initial sync.
-    // `subscribeChanges` acquires the `PubSub.Subscription` synchronously
-    // in this fibre; the subscription is registered with the PubSub the
-    // instant this `yield*` returns, so any subsequent publish is
-    // buffered in the subscription regardless of when the consumer
-    // fibre below actually starts running.
-    //
-    // (Contrast with the pre-fix code that did
-    // `Stream.runForEach(instanceRegistry.streamChanges, …).pipe(Effect.forkScoped)`.
-    // `instanceRegistry.streamChanges` is `Stream.fromPubSub(changes)`,
-    // which defers `PubSub.subscribe` to stream start. `forkScoped` only
-    // schedules the consumer fibre — so a reconcile that published
-    // between "fibre scheduled" and "fibre starts running + subscribes"
-    // was dropped, which made any settings change that replaced an
-    // instance never propagate to the aggregator's `providersRef`.)
-    const instanceChanges = yield* instanceRegistry.subscribeChanges;
-    // Initial sync: subscribe + kick off refreshes for every instance
-    // present at boot. Run synchronously so consumers pulling immediately
-    // after the layer build see the correct aggregator state.
-    yield* syncLiveSources;
-    // React to registry mutations — instance added / removed / rebuilt.
-    // `Stream.fromSubscription` builds a stream over the pre-acquired
-    // subscription rather than subscribing on stream start, which is
-    // what closes the race.
-    yield* Stream.runForEach(
-      Stream.fromSubscription(instanceChanges),
-      () => syncLiveSourcesAndContinue,
-    ).pipe(Effect.forkScoped);
-    yield* Stream.runForEach(geminiProvider.streamChanges, (provider) =>
-      syncProvider(provider),
-    ).pipe(Effect.forkScoped);
-    yield* Stream.runForEach(openCodeProvider.streamChanges, (provider) =>
-      syncProvider(provider),
-    ).pipe(Effect.forkScoped);
 
     const recoverRefreshFailure = Effect.fn("recoverRefreshFailure")(function* (
       cause: Cause.Cause<unknown>,
@@ -700,9 +453,16 @@ export const ProviderRegistryLive = Layer.effect(
       },
     } satisfies ProviderRegistryShape;
   }),
-).pipe(
-  Layer.provideMerge(CodexProviderLive),
-  Layer.provideMerge(ClaudeProviderLive),
-  Layer.provideMerge(GeminiProviderLive),
-  Layer.provideMerge(OpenCodeProviderLive),
+);
+
+export const ProviderRegistryLive = Layer.unwrap(
+  Effect.sync(() =>
+    ProviderRegistryLiveBase.pipe(
+      Layer.provideMerge(CursorProviderLive),
+      Layer.provideMerge(CodexProviderLive),
+      Layer.provideMerge(ClaudeProviderLive),
+      Layer.provideMerge(GeminiProviderLive),
+      Layer.provideMerge(OpenCodeProviderLive),
+    ),
+  ),
 );

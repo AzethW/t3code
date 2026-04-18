@@ -49,6 +49,8 @@ import { useShallow } from "zustand/react/shallow";
 import { selectProjectsAcrossEnvironments, useStore } from "../../store";
 import { useArchivedThreadSnapshots } from "../../lib/archivedThreadsState";
 import { formatRelativeTime, formatRelativeTimeLabel } from "../../timestampFormat";
+import { cn } from "../../lib/utils";
+import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -103,6 +105,7 @@ const TIMESTAMP_FORMAT_LABELS = {
 type InstallProviderSettings = {
   provider: ProviderKind;
   title: string;
+  badgeLabel?: string;
   binaryPlaceholder: string;
   binaryDescription: ReactNode;
   serverUrlPlaceholder?: string;
@@ -135,6 +138,13 @@ const PROVIDER_SETTINGS: readonly InstallProviderSettings[] = [
     title: "Gemini",
     binaryPlaceholder: "Gemini binary path",
     binaryDescription: "Path to the Gemini binary",
+  },
+  {
+    provider: "cursor",
+    title: "Cursor",
+    badgeLabel: "Early Access",
+    binaryPlaceholder: "Cursor agent binary path",
+    binaryDescription: "Path to the Cursor agent binary",
   },
   {
     provider: "opencode",
@@ -611,6 +621,11 @@ export function GeneralSettingsPanel() {
         DEFAULT_UNIFIED_SETTINGS.providers.gemini.binaryPath ||
       settings.providers.gemini.customModels.length > 0,
     ),
+    cursor: Boolean(
+      settings.providers.cursor.binaryPath !==
+        DEFAULT_UNIFIED_SETTINGS.providers.cursor.binaryPath ||
+      settings.providers.cursor.customModels.length > 0,
+    ),
     opencode: Boolean(
       settings.providers.opencode.binaryPath !==
         DEFAULT_UNIFIED_SETTINGS.providers.opencode.binaryPath ||
@@ -627,6 +642,7 @@ export function GeneralSettingsPanel() {
     codex: "",
     claudeAgent: "",
     gemini: "",
+    cursor: "",
     opencode: "",
   });
   const [customModelErrorByProvider, setCustomModelErrorByProvider] = useState<
@@ -654,13 +670,24 @@ export function GeneralSettingsPanel() {
   const availableEditors = useServerAvailableEditors();
   const observability = useServerObservability();
   const serverProviders = useServerProviders();
-  const diagnosticsDescription = formatDiagnosticsDescription({
-    localTracingEnabled: observability?.localTracingEnabled ?? false,
-    otlpTracesEnabled: observability?.otlpTracesEnabled ?? false,
-    otlpTracesUrl: observability?.otlpTracesUrl,
-    otlpMetricsEnabled: observability?.otlpMetricsEnabled ?? false,
-    otlpMetricsUrl: observability?.otlpMetricsUrl,
-  });
+  const visibleProviderSettings = PROVIDER_SETTINGS.filter(
+    (providerSettings) =>
+      providerSettings.provider !== "cursor" ||
+      serverProviders.some((provider) => provider.provider === "cursor"),
+  );
+  const codexHomePath = settings.providers.codex.homePath;
+  const logsDirectoryPath = observability?.logsDirectoryPath ?? null;
+  const diagnosticsDescription = (() => {
+    const exports: string[] = [];
+    if (observability?.otlpTracesEnabled && observability.otlpTracesUrl) {
+      exports.push(`traces to ${observability.otlpTracesUrl}`);
+    }
+    if (observability?.otlpMetricsEnabled && observability.otlpMetricsUrl) {
+      exports.push(`metrics to ${observability.otlpMetricsUrl}`);
+    }
+    const mode = observability?.localTracingEnabled ? "Local trace file" : "Terminal logs only";
+    return exports.length > 0 ? `${mode}. OTLP exporting ${exports.join(" and ")}.` : `${mode}.`;
+  })();
 
   const textGenerationModelSelection = resolveAppModelSelectionState(settings, serverProviders);
   const textGenInstanceId = textGenerationModelSelection.instanceId;
@@ -820,7 +847,7 @@ export function GeneralSettingsPanel() {
     [settings, updateSettings],
   );
 
-  const providerCards = PROVIDER_SETTINGS.map((providerSettings) => {
+  const providerCards = visibleProviderSettings.map((providerSettings) => {
     const liveProvider = serverProviders.find(
       (candidate) => candidate.provider === providerSettings.provider,
     );
@@ -840,6 +867,7 @@ export function GeneralSettingsPanel() {
     return {
       provider: providerSettings.provider,
       title: providerSettings.title,
+      badgeLabel: providerSettings.badgeLabel,
       binaryPlaceholder: providerSettings.binaryPlaceholder,
       binaryDescription: providerSettings.binaryDescription,
       serverUrlPlaceholder: providerSettings.serverUrlPlaceholder,
@@ -1617,30 +1645,106 @@ export function ProviderSettingsPanel() {
               />
             ) : null;
           return (
-            <ProviderInstanceCard
-              key={row.instanceId}
-              instanceId={row.instanceId}
-              instance={row.instance}
-              driverOption={driverOption}
-              liveProvider={liveProvider}
-              isExpanded={openInstanceDetails[row.instanceId] ?? false}
-              onExpandedChange={(open) =>
-                setOpenInstanceDetails((existing) => ({
-                  ...existing,
-                  [row.instanceId]: open,
-                }))
-              }
-              onUpdate={(next) => {
-                const wasEnabled = row.instance.enabled ?? true;
-                const isDisabling = next.enabled === false && wasEnabled;
-                const shouldClearTextGen = isDisabling && textGenInstanceId === row.instanceId;
-                if (shouldClearTextGen) {
-                  updateProviderInstance(row, next, {
-                    textGenerationModelSelection:
-                      DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
-                  });
-                } else {
-                  updateProviderInstance(row, next);
+            <div key={providerCard.provider} className="border-t border-border first:border-t-0">
+              <div className="px-4 py-4 sm:px-5">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div className="min-w-0 flex-1 space-y-1">
+                    <div className="flex min-h-5 items-center gap-1.5">
+                      <span
+                        className={cn("size-2 shrink-0 rounded-full", providerCard.statusStyle.dot)}
+                      />
+                      <h3 className="text-sm font-medium text-foreground">{providerDisplayName}</h3>
+                      {providerCard.badgeLabel ? (
+                        <Badge variant="warning" size="sm" className="shrink-0">
+                          {providerCard.badgeLabel}
+                        </Badge>
+                      ) : null}
+                      {providerCard.versionLabel ? (
+                        <code className="text-xs text-muted-foreground">
+                          {providerCard.versionLabel}
+                        </code>
+                      ) : null}
+                      <span className="inline-flex h-5 w-5 shrink-0 items-center justify-center">
+                        {providerCard.isDirty ? (
+                          <SettingResetButton
+                            label={`${providerDisplayName} provider settings`}
+                            onClick={() => {
+                              updateSettings({
+                                providers: {
+                                  ...settings.providers,
+                                  [providerCard.provider]:
+                                    DEFAULT_UNIFIED_SETTINGS.providers[providerCard.provider],
+                                },
+                              });
+                              setCustomModelErrorByProvider((existing) => ({
+                                ...existing,
+                                [providerCard.provider]: null,
+                              }));
+                            }}
+                          />
+                        ) : null}
+                      </span>
+                    </div>
+                    <p className="text-xs text-muted-foreground">
+                      {providerCard.summary.headline}
+                      {providerCard.summary.detail ? ` - ${providerCard.summary.detail}` : null}
+                    </p>
+                  </div>
+                  <div className="flex w-full shrink-0 items-center gap-2 sm:w-auto sm:justify-end">
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="h-7 px-2 text-xs text-muted-foreground hover:text-foreground"
+                      onClick={() =>
+                        setOpenProviderDetails((existing) => ({
+                          ...existing,
+                          [providerCard.provider]: !existing[providerCard.provider],
+                        }))
+                      }
+                      aria-label={`Toggle ${providerDisplayName} details`}
+                    >
+                      <ChevronDownIcon
+                        className={cn(
+                          "size-3.5 transition-transform",
+                          openProviderDetails[providerCard.provider] && "rotate-180",
+                        )}
+                      />
+                    </Button>
+                    <Switch
+                      checked={providerCard.providerConfig.enabled}
+                      onCheckedChange={(checked) => {
+                        const isDisabling = !checked;
+                        const shouldClearModelSelection =
+                          isDisabling && textGenProvider === providerCard.provider;
+                        updateSettings({
+                          providers: {
+                            ...settings.providers,
+                            [providerCard.provider]: {
+                              ...settings.providers[providerCard.provider],
+                              enabled: Boolean(checked),
+                            },
+                          },
+                          ...(shouldClearModelSelection
+                            ? {
+                                textGenerationModelSelection:
+                                  DEFAULT_UNIFIED_SETTINGS.textGenerationModelSelection,
+                              }
+                            : {}),
+                        });
+                      }}
+                      aria-label={`Enable ${providerDisplayName}`}
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <Collapsible
+                open={openProviderDetails[providerCard.provider]}
+                onOpenChange={(open) =>
+                  setOpenProviderDetails((existing) => ({
+                    ...existing,
+                    [providerCard.provider]: open,
+                  }))
                 }
               >
                 <CollapsibleContent>

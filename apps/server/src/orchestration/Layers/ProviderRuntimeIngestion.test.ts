@@ -753,12 +753,12 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("preserves completed tool metadata on projected tool activities", async () => {
     const harness = await createHarness();
-    const now = "2026-01-01T00:00:00.000Z";
+    const now = new Date().toISOString();
 
     harness.emit({
       type: "item.completed",
       eventId: asEventId("evt-tool-completed-with-data"),
-      provider: ProviderDriverKind.make("cursor"),
+      provider: "cursor",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-tool-completed"),
@@ -777,7 +777,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
         (activity: ProviderRuntimeTestActivity) => activity.id === "evt-tool-completed-with-data",
       ),
@@ -809,12 +809,12 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("normalizes command execution activities to ran-command summaries", async () => {
     const harness = await createHarness();
-    const now = "2026-01-01T00:00:00.000Z";
+    const now = new Date().toISOString();
 
     harness.emit({
       type: "item.completed",
       eventId: asEventId("evt-command-completed"),
-      provider: ProviderDriverKind.make("cursor"),
+      provider: "cursor",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-command-completed"),
@@ -832,7 +832,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
         (activity: ProviderRuntimeTestActivity) => activity.id === "evt-command-completed",
       ),
@@ -851,12 +851,12 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("uses structured read-file paths when available", async () => {
     const harness = await createHarness();
-    const now = "2026-01-01T00:00:00.000Z";
+    const now = new Date().toISOString();
 
     harness.emit({
       type: "item.completed",
       eventId: asEventId("evt-read-path-completed"),
-      provider: ProviderDriverKind.make("cursor"),
+      provider: "cursor",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-read-path"),
@@ -874,7 +874,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
         (activity: ProviderRuntimeTestActivity) => activity.id === "evt-read-path-completed",
       ),
@@ -1562,18 +1562,18 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("flushes and completes buffered assistant text when an approval request opens", async () => {
     const harness = await createHarness();
-    const now = "2026-01-01T00:00:00.000Z";
+    const now = new Date().toISOString();
 
     harness.emit({
       type: "turn.started",
       eventId: asEventId("evt-turn-started-buffered-request-flush"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-flush"),
     });
     await waitForThread(
-      harness.readModel,
+      harness.engine,
       (thread) =>
         thread.session?.status === "running" &&
         thread.session?.activeTurnId === "turn-buffered-request-flush",
@@ -1582,7 +1582,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-buffered-request-flush"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-flush"),
@@ -1595,7 +1595,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "request.opened",
       eventId: asEventId("evt-request-opened-buffered-request-flush"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-flush"),
@@ -1606,7 +1606,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>
           message.id === "assistant:item-buffered-request-flush" &&
@@ -1622,18 +1622,18 @@ describe("ProviderRuntimeIngestion", () => {
 
   it("flushes and completes buffered assistant text when user input is requested", async () => {
     const harness = await createHarness();
-    const now = "2026-01-01T00:00:00.000Z";
+    const now = new Date().toISOString();
 
     harness.emit({
       type: "turn.started",
       eventId: asEventId("evt-turn-started-buffered-user-input-flush"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-user-input-flush"),
     });
     await waitForThread(
-      harness.readModel,
+      harness.engine,
       (thread) =>
         thread.session?.status === "running" &&
         thread.session?.activeTurnId === "turn-buffered-user-input-flush",
@@ -1642,7 +1642,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-buffered-user-input-flush"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-user-input-flush"),
@@ -1655,7 +1655,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "user-input.requested",
       eventId: asEventId("evt-user-input-requested-buffered-user-input-flush"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: now,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-user-input-flush"),
@@ -1672,7 +1672,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>
           message.id === "assistant:item-buffered-user-input-flush" &&
@@ -1695,13 +1695,13 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "turn.started",
       eventId: asEventId("evt-turn-started-buffered-whitespace-request"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: startedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-whitespace-request"),
     });
     await waitForThread(
-      harness.readModel,
+      harness.engine,
       (thread) =>
         thread.session?.status === "running" &&
         thread.session?.activeTurnId === "turn-buffered-whitespace-request",
@@ -1710,7 +1710,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-buffered-whitespace-request"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: startedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-whitespace-request"),
@@ -1723,7 +1723,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "request.opened",
       eventId: asEventId("evt-request-opened-buffered-whitespace-request"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: pausedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-whitespace-request"),
@@ -1734,7 +1734,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.activities.some(
         (activity: ProviderRuntimeTestActivity) => activity.kind === "approval.requested",
       ),
@@ -1757,13 +1757,13 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "turn.started",
       eventId: asEventId("evt-turn-started-buffered-request-append"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: startedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-append"),
     });
     await waitForThread(
-      harness.readModel,
+      harness.engine,
       (thread) =>
         thread.session?.status === "running" &&
         thread.session?.activeTurnId === "turn-buffered-request-append",
@@ -1772,7 +1772,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-buffered-request-append-initial"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: startedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-append"),
@@ -1785,7 +1785,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "request.opened",
       eventId: asEventId("evt-request-opened-buffered-request-append"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: pausedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-append"),
@@ -1796,7 +1796,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    await waitForThread(harness.readModel, (entry) =>
+    await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>
           message.id === "assistant:item-buffered-request-append" &&
@@ -1808,7 +1808,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-buffered-request-append-followup"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: resumedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-append"),
@@ -1821,7 +1821,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "item.completed",
       eventId: asEventId("evt-message-completed-buffered-request-append"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: completedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-buffered-request-append"),
@@ -1832,7 +1832,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>
           message.id === "assistant:item-buffered-request-append:segment:1" &&
@@ -1889,13 +1889,13 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "turn.started",
       eventId: asEventId("evt-turn-started-streaming-request-segment"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: startedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-streaming-request-segment"),
     });
     await waitForThread(
-      harness.readModel,
+      harness.engine,
       (thread) =>
         thread.session?.status === "running" &&
         thread.session?.activeTurnId === "turn-streaming-request-segment",
@@ -1904,7 +1904,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-streaming-request-segment-initial"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: startedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-streaming-request-segment"),
@@ -1917,7 +1917,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "request.opened",
       eventId: asEventId("evt-request-opened-streaming-request-segment"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: pausedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-streaming-request-segment"),
@@ -1928,7 +1928,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    await waitForThread(harness.readModel, (entry) =>
+    await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>
           message.id === "assistant:item-streaming-request-segment" &&
@@ -1940,7 +1940,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "content.delta",
       eventId: asEventId("evt-message-delta-streaming-request-segment-followup"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: resumedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-streaming-request-segment"),
@@ -1953,7 +1953,7 @@ describe("ProviderRuntimeIngestion", () => {
     harness.emit({
       type: "item.completed",
       eventId: asEventId("evt-message-completed-streaming-request-segment"),
-      provider: ProviderDriverKind.make("codex"),
+      provider: "codex",
       createdAt: completedAt,
       threadId: asThreadId("thread-1"),
       turnId: asTurnId("turn-streaming-request-segment"),
@@ -1964,7 +1964,7 @@ describe("ProviderRuntimeIngestion", () => {
       },
     });
 
-    const thread = await waitForThread(harness.readModel, (entry) =>
+    const thread = await waitForThread(harness.engine, (entry) =>
       entry.messages.some(
         (message: ProviderRuntimeTestMessage) =>
           message.id === "assistant:item-streaming-request-segment:segment:1" &&

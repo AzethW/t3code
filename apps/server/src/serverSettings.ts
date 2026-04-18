@@ -164,7 +164,13 @@ export class ServerSettingsService extends Context.Service<
 const ServerSettingsJson = fromLenientJson(ServerSettings);
 const decodeServerSettingsJsonExit = Schema.decodeUnknownExit(ServerSettingsJson);
 
-const PROVIDER_ORDER: readonly ProviderKind[] = ["codex", "claudeAgent", "gemini", "opencode"];
+const PROVIDER_ORDER: readonly ProviderKind[] = [
+  "codex",
+  "claudeAgent",
+  "gemini",
+  "opencode",
+  "cursor",
+];
 
 /**
  * Ensure the `textGenerationModelSelection` points to an enabled provider.

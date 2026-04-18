@@ -86,31 +86,15 @@ describe("ProviderSessionStartInput", () => {
       modelSelection: {
         provider: "cursor",
         model: "composer-2",
-        options: [{ id: "fastMode", value: true }],
+        options: { fastMode: true },
       },
     });
     expect(parsed.provider).toBe("cursor");
-    expect(parsed.modelSelection?.instanceId).toBe("cursor");
+    expect(parsed.modelSelection?.provider).toBe("cursor");
     expect(parsed.modelSelection?.model).toBe("composer-2");
-    expect(getOptionValue(parsed.modelSelection?.options, "fastMode")).toBe(true);
-  });
-
-  it("accepts fork-provided driver kinds as branded slugs", () => {
-    const parsed = decodeProviderSessionStartInput({
-      threadId: "thread-1",
-      provider: "ollama",
-      providerInstanceId: "ollama_local",
-      cwd: "/tmp/workspace",
-      runtimeMode: "full-access",
-      modelSelection: {
-        instanceId: "ollama_local",
-        model: "llama3.3",
-      },
-    });
-
-    expect(parsed.provider).toBe("ollama");
-    expect(parsed.providerInstanceId).toBe("ollama_local");
-    expect(parsed.modelSelection?.instanceId).toBe("ollama_local");
+    if (parsed.modelSelection?.provider === "cursor") {
+      expect(parsed.modelSelection.options?.fastMode).toBe(true);
+    }
   });
 });
 

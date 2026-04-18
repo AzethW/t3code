@@ -95,6 +95,13 @@ const PROVIDER_CUSTOM_MODEL_CONFIG: Record<ProviderKind, ProviderCustomModelConf
     placeholder: "your-gemini-model-id",
     example: "gemini-model-id-from-cli",
   },
+  cursor: {
+    provider: "cursor",
+    title: "Cursor",
+    description: "Save additional Cursor model slugs for the picker and `/model` command.",
+    placeholder: "your-cursor-model-slug",
+    example: "claude-sonnet-4-6",
+  },
   opencode: {
     provider: "opencode",
     title: "OpenCode",
@@ -283,6 +290,12 @@ export function resolveAppModelSelectionForInstance(
       providers,
       "gemini",
       selectedProvider === "gemini" ? selectedModel : undefined,
+    ),
+    cursor: getAppModelOptions(
+      settings,
+      providers,
+      "cursor",
+      selectedProvider === "cursor" ? selectedModel : undefined,
     ),
     opencode: getAppModelOptions(
       settings,

@@ -5,6 +5,7 @@ import {
   type ClaudeAgentEffort,
   type ClaudeModelOptions,
   type CodexModelOptions,
+  type CursorModelOptions,
   type GeminiThinkingBudget,
   type GeminiThinkingLevel,
   type GeminiModelOptions,
@@ -193,8 +194,6 @@ export function resolveGeminiApiModelId(
   return getGeminiThinkingModelAlias(model, modelOptions) ?? model;
 }
 
-// ── Effort helpers ────────────────────────────────────────────────────
-
 /** Check whether a capabilities object includes a given effort value. */
 export function hasEffortLevel(caps: ModelCapabilities, value: string): boolean {
   return caps.reasoningEffortLevels.some((l) => l.value === value);
@@ -208,52 +207,15 @@ function getRawSelectionValueById(
   return selection?.value;
 }
 
-export function getProviderOptionSelectionValue(
-  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
-  id: string,
-): string | boolean | undefined {
-  return getRawSelectionValueById(selections, id);
-}
-
-export function getProviderOptionStringSelectionValue(
-  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
-  id: string,
-): string | undefined {
-  const value = getProviderOptionSelectionValue(selections, id);
-  return typeof value === "string" ? value : undefined;
-}
-
-export function getProviderOptionBooleanSelectionValue(
-  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
-  id: string,
-): boolean | undefined {
-  const value = getProviderOptionSelectionValue(selections, id);
-  return typeof value === "boolean" ? value : undefined;
-}
-
-export function getModelSelectionOptionValue(
-  modelSelection: ModelSelection | null | undefined,
-  id: string,
-): string | boolean | undefined {
-  return getProviderOptionSelectionValue(modelSelection?.options, id);
-}
-
-export function getModelSelectionStringOptionValue(
-  modelSelection: ModelSelection | null | undefined,
-  id: string,
-): string | undefined {
-  return getProviderOptionStringSelectionValue(modelSelection?.options, id);
-}
-
-export function getModelSelectionBooleanOptionValue(
-  modelSelection: ModelSelection | null | undefined,
-  id: string,
-): boolean | undefined {
-  return getProviderOptionBooleanSelectionValue(modelSelection?.options, id);
-}
-
-function resolveDescriptorChoiceValue(
-  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
+/**
+ * Resolve a raw effort option against capabilities.
+ *
+ * Returns the explicit supported value when present and not prompt-injected,
+ * otherwise the model default. Returns `undefined` when the model exposes no
+ * effort levels.
+ */
+export function resolveEffort(
+  caps: ModelCapabilities,
   raw: string | null | undefined,
 ): string | undefined {
   const trimmed = trimOrNull(raw);
@@ -275,81 +237,24 @@ function resolveDescriptorChoiceValue(
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
 }
 
-function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
-  return descriptor.type === "select"
-    ? {
-        ...descriptor,
-        options: [...descriptor.options],
-        ...(descriptor.promptInjectedValues
-          ? { promptInjectedValues: [...descriptor.promptInjectedValues] }
-          : {}),
-      }
-    : { ...descriptor };
+/** Check whether a capabilities object includes a given context window value. */
+export function hasContextWindowOption(caps: ModelCapabilities, value: string): boolean {
+  return caps.contextWindowOptions.some((o) => o.value === value);
 }
 
 function cloneSelection(selection: ProviderOptionSelection): ProviderOptionSelection {
   return { ...selection };
 }
 
-function withDescriptorCurrentValue(
-  descriptor: ProviderOptionDescriptor,
-  rawCurrentValue: string | boolean | undefined,
-): ProviderOptionDescriptor {
-  if (descriptor.type === "boolean") {
-    if (typeof rawCurrentValue === "boolean") {
-      return {
-        ...descriptor,
-        currentValue: rawCurrentValue,
-      };
-    }
-    return descriptor;
-  }
-  const currentValue =
-    typeof rawCurrentValue === "string"
-      ? resolveDescriptorChoiceValue(descriptor, rawCurrentValue)
-      : resolveDescriptorChoiceValue(descriptor, descriptor.currentValue);
-  if (!currentValue) {
-    const { currentValue: _unusedCurrentValue, ...rest } = descriptor;
-    return rest;
-  }
-  return {
-    ...descriptor,
-    currentValue,
-  };
-}
-
-export function getProviderOptionDescriptors(input: {
-  caps: ModelCapabilities;
-  selections?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
-}): ReadonlyArray<ProviderOptionDescriptor> {
-  const { caps, selections } = input;
-  const baseDescriptors = (caps.optionDescriptors ?? []).map(cloneDescriptor);
-
-  return baseDescriptors.map((descriptor) =>
-    withDescriptorCurrentValue(
-      descriptor,
-      getRawSelectionValueById(selections, descriptor.id) ?? descriptor.currentValue,
-    ),
-  );
-}
-
-export function getProviderOptionCurrentValue(
-  descriptor: ProviderOptionDescriptor | null | undefined,
-): string | boolean | undefined {
-  if (!descriptor) {
-    return undefined;
-  }
-  if (descriptor.type === "boolean") {
-    return descriptor.currentValue;
-  }
-  if (descriptor.currentValue) {
-    return descriptor.currentValue;
-  }
-  return descriptor.options.find((option) => option.isDefault)?.id;
-}
-
-export function getProviderOptionCurrentLabel(
-  descriptor: ProviderOptionDescriptor | null | undefined,
+/**
+ * Resolve a raw `contextWindow` option against capabilities.
+ *
+ * Returns the explicit supported value when present, otherwise the model
+ * default. Returns `undefined` when the model exposes no context window options.
+ */
+export function resolveContextWindow(
+  caps: ModelCapabilities,
+  raw: string | null | undefined,
 ): string | undefined {
   if (!descriptor) {
     return undefined;
@@ -403,6 +308,23 @@ export function getModelSelectionOptionDescriptors(
   });
 }
 
+export function normalizeCursorModelOptionsWithCapabilities(
+  caps: ModelCapabilities,
+  modelOptions: CursorModelOptions | null | undefined,
+): CursorModelOptions | undefined {
+  const reasoning = resolveEffort(caps, modelOptions?.reasoning);
+  const thinking = caps.supportsThinkingToggle ? modelOptions?.thinking : undefined;
+  const fastMode = caps.supportsFastMode ? modelOptions?.fastMode : undefined;
+  const contextWindow = resolveContextWindow(caps, modelOptions?.contextWindow);
+  const nextOptions: CursorModelOptions = {
+    ...(reasoning ? { reasoning: reasoning as CursorModelOptions["reasoning"] } : {}),
+    ...(fastMode !== undefined ? { fastMode } : {}),
+    ...(thinking !== undefined ? { thinking } : {}),
+    ...(contextWindow !== undefined ? { contextWindow } : {}),
+  };
+  return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
+}
+
 export function normalizeGeminiModelOptionsWithCapabilities(
   caps: ModelCapabilities,
   modelOptions: GeminiModelOptions | null | undefined,
@@ -447,6 +369,8 @@ export function normalizeProviderModelOptionsWithCapabilities(
       return normalizeCodexModelOptionsWithCapabilities(caps, modelOptions as CodexModelOptions);
     case "claudeAgent":
       return normalizeClaudeModelOptionsWithCapabilities(caps, modelOptions as ClaudeModelOptions);
+    case "cursor":
+      return normalizeCursorModelOptionsWithCapabilities(caps, modelOptions as CursorModelOptions);
     case "gemini":
       return normalizeGeminiModelOptionsWithCapabilities(caps, modelOptions as GeminiModelOptions);
     case "opencode":
@@ -514,7 +438,7 @@ export function resolveSelectableModel(
   return resolved ? resolved.slug : null;
 }
 
-function resolveModelSlug(model: string | null | undefined, provider: ProviderDriverKind): string {
+function resolveModelSlug(model: string | null | undefined, provider: ProviderKind): string {
   const normalized = normalizeModelSlug(model, provider);
   if (!normalized) {
     return DEFAULT_MODEL_BY_PROVIDER[provider] ?? DEFAULT_MODEL;
@@ -554,6 +478,12 @@ export function createModelSelection(
         model,
         ...(options ? { options: options as ClaudeModelOptions } : {}),
       };
+    case "cursor":
+      return {
+        provider,
+        model,
+        ...(options ? { options: options as CursorModelOptions } : {}),
+      };
     case "gemini":
       return {
         provider,
@@ -569,14 +499,6 @@ export function createModelSelection(
   }
 }
 
-/**
- * Returns the effort value if it is a prompt-injected value according to
- * any select descriptor in the given capabilities, or null otherwise.
- *
- * Unlike a single `find`, this checks every descriptor so that the
- * correct descriptor's `promptInjectedValues` list is consulted even when
- * multiple select descriptors exist.
- */
 export function resolveApiModelId(modelSelection: ModelSelection): string {
   switch (modelSelection.provider) {
     case "claudeAgent": {

@@ -174,7 +174,7 @@ export const decideOrchestrationCommand = Effect.fn("decideOrchestrationCommand"
         });
       }
 
-      const occurredAt = yield* nowIso;
+      const occurredAt = nowIso();
       return {
         ...withEventBase({
           aggregateKind: "project",

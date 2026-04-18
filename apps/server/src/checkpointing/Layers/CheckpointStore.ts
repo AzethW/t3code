@@ -14,6 +14,8 @@ import { VcsUnsupportedOperationError } from "@t3tools/contracts";
 import { VcsDriverRegistry } from "../../vcs/VcsDriverRegistry.ts";
 import type { VcsCheckpointOps } from "../../vcs/VcsDriver.ts";
 
+const CHECKPOINT_DIFF_MAX_OUTPUT_BYTES = 10_000_000;
+
 const makeCheckpointStore = Effect.gen(function* () {
   const vcsRegistry = yield* VcsDriverRegistry;
 
@@ -61,8 +63,35 @@ const makeCheckpointStore = Effect.gen(function* () {
 
   const diffCheckpoints: CheckpointStoreShape["diffCheckpoints"] = Effect.fn("diffCheckpoints")(
     function* (input) {
-      const checkpoints = yield* resolveCheckpoints("CheckpointStore.diffCheckpoints", input.cwd);
-      return yield* checkpoints.diffCheckpoints(input);
+      const operation = "CheckpointStore.diffCheckpoints";
+
+      let fromCommitOid = yield* resolveCheckpointCommit(input.cwd, input.fromCheckpointRef);
+      const toCommitOid = yield* resolveCheckpointCommit(input.cwd, input.toCheckpointRef);
+
+      if (!fromCommitOid && input.fallbackFromToHead === true) {
+        const headCommit = yield* resolveHeadCommit(input.cwd);
+        if (headCommit) {
+          fromCommitOid = headCommit;
+        }
+      }
+
+      if (!fromCommitOid || !toCommitOid) {
+        return yield* new GitCommandError({
+          operation,
+          command: "git diff",
+          cwd: input.cwd,
+          detail: "Checkpoint ref is unavailable for diff operation.",
+        });
+      }
+
+      const result = yield* git.execute({
+        operation,
+        cwd: input.cwd,
+        args: ["diff", "--patch", "--minimal", "--no-color", fromCommitOid, toCommitOid],
+        maxOutputBytes: CHECKPOINT_DIFF_MAX_OUTPUT_BYTES,
+      });
+
+      return result.stdout;
     },
   );
 
