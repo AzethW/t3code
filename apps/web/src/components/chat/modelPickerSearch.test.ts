@@ -6,8 +6,7 @@ describe("buildModelPickerSearchText", () => {
   it("builds provider-agnostic search text from generic fields", () => {
     expect(
       buildModelPickerSearchText({
-        driverKind: "opencode",
-        providerDisplayName: "opencode",
+        provider: "opencode",
         name: "Claude Opus 4.7",
         subProvider: "GitHub Copilot",
       }),
@@ -20,8 +19,7 @@ describe("scoreModelPickerSearch", () => {
     expect(
       scoreModelPickerSearch(
         {
-          driverKind: "opencode",
-          providerDisplayName: "opencode",
+          provider: "opencode",
           name: "Claude Opus 4.7",
           subProvider: "GitHub Copilot",
         },
@@ -34,8 +32,7 @@ describe("scoreModelPickerSearch", () => {
     expect(
       scoreModelPickerSearch(
         {
-          driverKind: "codex",
-          providerDisplayName: "codex",
+          provider: "codex",
           name: "GPT-5 Codex",
         },
         "coplt op",
@@ -46,8 +43,7 @@ describe("scoreModelPickerSearch", () => {
   it("ranks exact token matches ahead of fuzzier matches", () => {
     const exactScore = scoreModelPickerSearch(
       {
-        driverKind: "opencode",
-        providerDisplayName: "opencode",
+        provider: "opencode",
         name: "Claude Opus 4.7",
         subProvider: "GitHub Copilot",
       },
@@ -55,8 +51,7 @@ describe("scoreModelPickerSearch", () => {
     );
     const fuzzyScore = scoreModelPickerSearch(
       {
-        driverKind: "opencode",
-        providerDisplayName: "opencode",
+        provider: "opencode",
         name: "Claude Opus 4.7",
         subProvider: "GitHub Copilot",
       },
@@ -71,8 +66,7 @@ describe("scoreModelPickerSearch", () => {
   it("gives favorite models a strong enough ranking boost for partial queries", () => {
     const favoriteScore = scoreModelPickerSearch(
       {
-        driverKind: "claudeAgent",
-        providerDisplayName: "Claude",
+        provider: "claudeAgent",
         name: "Claude Opus 4.7",
         isFavorite: true,
       },
@@ -80,8 +74,7 @@ describe("scoreModelPickerSearch", () => {
     );
     const nonFavoriteScore = scoreModelPickerSearch(
       {
-        driverKind: "cursor",
-        providerDisplayName: "Cursor",
+        provider: "cursor",
         name: "Opus 4.5",
       },
       "opu",
@@ -95,8 +88,7 @@ describe("scoreModelPickerSearch", () => {
   it("does not let the favorite boost outrank clearly better textual matches", () => {
     const favoriteScore = scoreModelPickerSearch(
       {
-        driverKind: "claudeAgent",
-        providerDisplayName: "Claude",
+        provider: "claudeAgent",
         name: "Claude Opus 4.7",
         isFavorite: true,
       },
@@ -104,8 +96,7 @@ describe("scoreModelPickerSearch", () => {
     );
     const nonFavoriteExactScore = scoreModelPickerSearch(
       {
-        driverKind: "cursor",
-        providerDisplayName: "Cursor",
+        provider: "cursor",
         name: "Opus 4.7",
       },
       "opus 4.7",
@@ -114,18 +105,5 @@ describe("scoreModelPickerSearch", () => {
     expect(favoriteScore).not.toBeNull();
     expect(nonFavoriteExactScore).not.toBeNull();
     expect(nonFavoriteExactScore!).toBeLessThan(favoriteScore!);
-  });
-
-  it("matches a custom instance's display name against its models", () => {
-    expect(
-      scoreModelPickerSearch(
-        {
-          driverKind: "codex",
-          providerDisplayName: "Codex Personal",
-          name: "GPT-5 Codex",
-        },
-        "personal",
-      ),
-    ).not.toBeNull();
   });
 });

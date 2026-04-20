@@ -6003,17 +6003,14 @@ describe("ChatView timeline estimator parity (full app)", () => {
         projects: snapshot.projects.map((project) =>
           project.id === PROJECT_ID
             ? Object.assign({}, project, {
-                defaultModelSelection: {
-                  instanceId: ProviderInstanceId.make("codex"),
-                  model: "gpt-5.4",
-                },
+                defaultModelSelection: { provider: "codex", model: "gpt-5.4" },
               })
             : project,
         ),
         threads: snapshot.threads.map((thread) =>
           thread.id === THREAD_ID
             ? Object.assign({}, thread, {
-                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
+                modelSelection: { provider: "codex", model: "gpt-5.4" },
               })
             : thread,
         ),
@@ -6064,36 +6061,43 @@ describe("ChatView timeline estimator parity (full app)", () => {
           providers: [
             {
               ...nextFixture.serverConfig.providers[0]!,
+              provider: "codex",
               models: [
                 {
                   slug: "gpt-5.1-codex-max",
                   name: "GPT-5.1 Codex Max",
                   isCustom: false,
-                  capabilities: createModelCapabilities({
-                    optionDescriptors: [
-                      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
-                    ],
-                  }),
+                  capabilities: {
+                    supportsFastMode: true,
+                    supportsThinkingToggle: false,
+                    reasoningEffortLevels: [],
+                    promptInjectedEffortLevels: [],
+                    contextWindowOptions: [],
+                  },
                 },
                 {
                   slug: "gpt-5.3-codex",
                   name: "GPT-5.3 Codex",
                   isCustom: false,
-                  capabilities: createModelCapabilities({
-                    optionDescriptors: [
-                      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
-                    ],
-                  }),
+                  capabilities: {
+                    supportsFastMode: true,
+                    supportsThinkingToggle: false,
+                    reasoningEffortLevels: [],
+                    promptInjectedEffortLevels: [],
+                    contextWindowOptions: [],
+                  },
                 },
                 {
                   slug: "gpt-5.4",
                   name: "GPT-5.4",
                   isCustom: false,
-                  capabilities: createModelCapabilities({
-                    optionDescriptors: [
-                      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
-                    ],
-                  }),
+                  capabilities: {
+                    supportsFastMode: true,
+                    supportsThinkingToggle: false,
+                    reasoningEffortLevels: [],
+                    promptInjectedEffortLevels: [],
+                    contextWindowOptions: [],
+                  },
                 },
               ],
             },

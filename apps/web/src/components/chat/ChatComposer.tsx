@@ -5,6 +5,7 @@ import type {
   ProjectEntry,
   ProviderApprovalDecision,
   ProviderInteractionMode,
+  ProviderKind,
   ResolvedKeybindingsConfig,
   RuntimeMode,
   ScopedThreadRef,
@@ -764,7 +765,7 @@ export const ChatComposer = memo(
       return currentOptions.some((option) => option.slug === selectedModelForPicker)
         ? selectedModelForPicker
         : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
-    }, [modelOptionsByInstance, selectedInstanceId, selectedModelForPicker, selectedProvider]);
+    }, [modelOptionsByProvider, selectedModelForPicker, selectedProvider]);
 
     // ------------------------------------------------------------------
     // Context window
@@ -791,9 +792,6 @@ export const ChatComposer = memo(
     const [isComposerFooterCompact, setIsComposerFooterCompact] = useState(false);
     const [isComposerPrimaryActionsCompact, setIsComposerPrimaryActionsCompact] = useState(false);
     const [isComposerModelPickerOpen, setIsComposerModelPickerOpen] = useState(false);
-    const [isComposerFocused, setIsComposerFocused] = useState(false);
-    const isMobileViewport = useMediaQuery("max-sm");
-    const isComposerCollapsedMobile = isMobileViewport && !isComposerFocused;
 
     // ------------------------------------------------------------------
     // Refs
@@ -2322,10 +2320,9 @@ export const ChatComposer = memo(
                     activeInstanceId={selectedInstanceId}
                     model={selectedModelForPickerWithCustomFallback}
                     lockedProvider={lockedProvider}
-                    lockedContinuationGroupKey={lockedContinuationGroupKey}
-                    instanceEntries={providerInstanceEntries}
+                    providers={providerStatuses}
                     keybindings={keybindings}
-                    modelOptionsByInstance={modelOptionsByInstance}
+                    modelOptionsByProvider={modelOptionsByProvider}
                     terminalOpen={terminalOpen}
                     open={isComposerModelPickerOpen}
                     {...(composerProviderState.modelPickerIconClassName
@@ -2337,7 +2334,7 @@ export const ChatComposer = memo(
                     onOpenChange={(open) => {
                       setIsComposerModelPickerOpen(open);
                     }}
-                    onInstanceModelChange={onProviderModelSelect}
+                    onProviderModelChange={onProviderModelSelect}
                   />
 
                   {isComposerFooterCompact ? (

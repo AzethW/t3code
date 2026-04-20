@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   clearThreadUi,
   dismissThreadStatus,
+  hydratePersistedProjectState,
   markThreadUnread,
   PERSISTED_STATE_KEY,
   type PersistedUiState,
@@ -26,6 +27,26 @@ function makeUiState(overrides: Partial<UiState> = {}): UiState {
     threadChangedFilesExpandedById: {},
     defaultAdvertisedEndpointKey: null,
     ...overrides,
+  };
+}
+
+function createLocalStorageStub(): Storage {
+  const store = new Map<string, string>();
+  return {
+    clear: () => {
+      store.clear();
+    },
+    getItem: (key) => store.get(key) ?? null,
+    key: (index) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
+    },
+    removeItem: (key) => {
+      store.delete(key);
+    },
+    setItem: (key, value) => {
+      store.set(key, value);
+    },
   };
 }
 
@@ -467,26 +488,6 @@ describe("uiStateStore pure functions", () => {
   });
 });
 
-function createLocalStorageStub(): Storage {
-  const store = new Map<string, string>();
-  return {
-    clear: () => {
-      store.clear();
-    },
-    getItem: (key) => store.get(key) ?? null,
-    key: (index) => [...store.keys()][index] ?? null,
-    get length() {
-      return store.size;
-    },
-    removeItem: (key) => {
-      store.delete(key);
-    },
-    setItem: (key, value) => {
-      store.set(key, value);
-    },
-  };
-}
-
 describe("uiStateStore persistence round-trip", () => {
   let localStorageStub: Storage;
 
@@ -588,17 +589,6 @@ describe("uiStateStore persistence round-trip", () => {
     const rehydrated = syncProjects(makeUiState(), [projectA, projectB, projectC]);
 
     expect(rehydrated.projectOrder).toEqual([projectC.key, projectA.key, projectB.key]);
-  });
-
-  it("persists the default advertised endpoint preference", () => {
-    const state = setDefaultAdvertisedEndpointKey(makeUiState(), "desktop-core:lan:http");
-
-    persistState(state);
-
-    const persisted = JSON.parse(
-      localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}",
-    ) as PersistedUiState;
-    expect(persisted.defaultAdvertisedEndpointKey).toBe("desktop-core:lan:http");
   });
 
   it("preserves expand state across restart when project's logical key changes", () => {

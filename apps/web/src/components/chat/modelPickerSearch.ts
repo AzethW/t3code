@@ -1,14 +1,8 @@
+import { type ProviderKind, PROVIDER_DISPLAY_NAMES } from "@t3tools/contracts";
 import { normalizeSearchQuery, scoreQueryMatch } from "@t3tools/shared/searchRanking";
 
 type ModelPickerSearchableModel = {
-  /** Driver kind — indexed so "codex" still matches a Codex Personal instance. */
-  driverKind: string;
-  /**
-   * Instance display name (e.g. "Codex Personal"). Indexed as a search
-   * field so typing the custom instance's user-authored name matches its
-   * models directly instead of just the driver kind.
-   */
-  providerDisplayName: string;
+  provider: ProviderKind;
   name: string;
   shortName?: string;
   subProvider?: string;
@@ -22,8 +16,8 @@ function getModelPickerSearchFields(model: ModelPickerSearchableModel): string[]
     normalizeSearchQuery(model.name),
     ...(model.shortName ? [normalizeSearchQuery(model.shortName)] : []),
     ...(model.subProvider ? [normalizeSearchQuery(model.subProvider)] : []),
-    normalizeSearchQuery(model.driverKind),
-    normalizeSearchQuery(model.providerDisplayName),
+    normalizeSearchQuery(model.provider),
+    normalizeSearchQuery(PROVIDER_DISPLAY_NAMES[model.provider]),
     buildModelPickerSearchText(model),
   ];
 }
@@ -46,7 +40,13 @@ function scoreModelPickerSearchToken(
 
 export function buildModelPickerSearchText(model: ModelPickerSearchableModel): string {
   return normalizeSearchQuery(
-    [model.name, model.shortName, model.subProvider, model.driverKind, model.providerDisplayName]
+    [
+      model.name,
+      model.shortName,
+      model.subProvider,
+      model.provider,
+      PROVIDER_DISPLAY_NAMES[model.provider],
+    ]
       .filter((value): value is string => typeof value === "string" && value.length > 0)
       .join(" "),
   );

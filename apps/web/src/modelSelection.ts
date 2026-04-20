@@ -17,6 +17,7 @@ import {
   getProviderModels,
   resolveSelectableProvider,
 } from "./providerModels";
+import { type ModelEsque } from "./components/chat/providerIconUtils";
 import { formatAppModelOptionName } from "./providerModelNames";
 
 const MAX_CUSTOM_MODEL_COUNT = 32;
@@ -178,7 +179,15 @@ export function getAppModelOptions(
   provider: ProviderDriverKind,
   _selectedModel?: string | null,
 ): AppModelOption[] {
-  const options: AppModelOption[] = getProviderModels(providers, provider).map(toAppModelOption);
+  const options: AppModelOption[] = getProviderModels(providers, provider).map(
+    ({ slug, name, shortName, subProvider, isCustom }) => ({
+      slug,
+      name,
+      ...(shortName ? { shortName } : {}),
+      ...(subProvider ? { subProvider } : {}),
+      isCustom,
+    }),
+  );
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
     getProviderModels(providers, provider)
@@ -247,7 +256,7 @@ export function resolveAppModelSelectionForInstance(
   providers: ReadonlyArray<ServerProvider>,
   selectedProvider?: ProviderKind | null,
   selectedModel?: string | null,
-): Record<ProviderKind, ReadonlyArray<{ slug: string; name: string }>> {
+): Record<ProviderKind, ReadonlyArray<ModelEsque>> {
   return {
     codex: getAppModelOptions(
       settings,

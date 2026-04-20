@@ -159,14 +159,6 @@ export function getClientSettings(): ClientSettings {
   return getClientSettingsSnapshot();
 }
 
-export function useClientSettingsHydrated(): boolean {
-  return useSyncExternalStore(
-    subscribeClientSettingsHydration,
-    getClientSettingsHydratedSnapshot,
-    () => false,
-  );
-}
-
 export function useSettings<T = UnifiedSettings>(selector?: (s: UnifiedSettings) => T): T {
   const serverSettings = useServerSettings();
   const clientSettings = useSyncExternalStore(

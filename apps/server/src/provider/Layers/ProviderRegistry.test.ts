@@ -1,20 +1,8 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, it, assert } from "@effect/vitest";
-import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
-import * as Fiber from "effect/Fiber";
-import * as Layer from "effect/Layer";
-import * as PubSub from "effect/PubSub";
-import * as Ref from "effect/Ref";
-import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
-import * as Sink from "effect/Sink";
-import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
+import { Effect, Exit, Layer, PubSub, Ref, Schema, Scope, Sink, Stream } from "effect";
 import * as CodexErrors from "effect-codex-app-server/errors";
 import {
-  ClaudeSettings,
-  CodexSettings,
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -31,23 +19,12 @@ import { createModelCapabilities } from "@t3tools/shared/model";
 import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
 import { checkCodexProviderStatus, type CodexAppServerProviderSnapshot } from "./CodexProvider.ts";
-import { checkClaudeProviderStatus } from "./ClaudeProvider.ts";
-import { OpenCodeRuntimeLive } from "../opencodeRuntime.ts";
-import { NoOpProviderEventLoggers, ProviderEventLoggers } from "./ProviderEventLoggers.ts";
-import { ProviderInstanceRegistryHydrationLive } from "./ProviderInstanceRegistryHydration.ts";
-import {
-  checkCodexProviderStatus,
-  hasCustomModelProvider,
-  parseAuthStatusFromOutput,
-  readCodexConfigModelProvider,
-} from "./CodexProvider.ts";
 import { checkClaudeProviderStatus, parseClaudeAuthStatusFromOutput } from "./ClaudeProvider.ts";
 import {
   haveProvidersChanged,
   mergeProviderSnapshot,
   ProviderRegistryLive,
 } from "./ProviderRegistry.ts";
-import { OpenCodeProvider } from "../Services/OpenCodeProvider.ts";
 import { ServerConfig } from "../../config.ts";
 import { ServerSettingsService, type ServerSettingsShape } from "../../serverSettings.ts";
 import { readProviderStatusCache, resolveProviderStatusCachePath } from "../providerStatusCache.ts";
@@ -72,19 +49,6 @@ process.env.T3CODE_CURSOR_ENABLED = "1";
 // ── Test helpers ────────────────────────────────────────────────────
 
 const encoder = new TextEncoder();
-const fakeOpenCodeSnapshot: ServerProvider = {
-  provider: "opencode",
-  status: "warning",
-  enabled: true,
-  installed: false,
-  auth: { status: "unknown" },
-  checkedAt: "2026-03-25T00:00:00.000Z",
-  version: null,
-  models: [],
-  slashCommands: [],
-  skills: [],
-  message: "OpenCode test stub",
-};
 
 const TestHttpClientLive = Layer.succeed(
   HttpClient.HttpClient,
@@ -231,40 +195,16 @@ function failingSpawnerLayer(description: string) {
   );
 }
 
-function hangingScopedSpawnerLayer(killCalls: Ref.Ref<number>) {
-  return Layer.succeed(
-    ChildProcessSpawner.ChildProcessSpawner,
-    ChildProcessSpawner.make(() =>
-      Effect.gen(function* () {
-        const handle = ChildProcessSpawner.makeHandle({
-          pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: Effect.never,
-          isRunning: Effect.succeed(true),
-          kill: () => Ref.update(killCalls, (current) => current + 1),
-          unref: Effect.succeed(Effect.void),
-          stdin: Sink.drain,
-          stdout: Stream.never,
-          stderr: Stream.never,
-          all: Stream.never,
-          getInputFd: () => Sink.drain,
-          getOutputFd: () => Stream.empty,
-        });
-        yield* Effect.addFinalizer(() => handle.kill().pipe(Effect.ignore));
-        return handle;
-      }),
-    ),
-  );
-}
-
-const codexModelCapabilities = createModelCapabilities({
-  optionDescriptors: [
-    selectDescriptor("reasoningEffort", "Reasoning", [
-      { id: "high", label: "High", isDefault: true },
-      { id: "low", label: "Low" },
-    ]),
-    booleanDescriptor("fastMode", "Fast Mode"),
+const codexModelCapabilities = {
+  reasoningEffortLevels: [
+    { value: "high", label: "High", isDefault: true },
+    { value: "low", label: "Low" },
   ],
-}) satisfies NonNullable<ServerProvider["models"][number]["capabilities"]>;
+  supportsFastMode: true,
+  supportsThinkingToggle: false,
+  contextWindowOptions: [],
+  promptInjectedEffortLevels: [],
+} satisfies NonNullable<ServerProvider["models"][number]["capabilities"]>;
 
 function makeCodexProbeSnapshot(
   input: Partial<CodexAppServerProviderSnapshot> = {},
@@ -319,13 +259,13 @@ function makeMutableServerSettingsService(
   });
 }
 
-it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), TestHttpClientLive))(
+it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
   "ProviderRegistry",
   (it) => {
     describe("checkCodexProviderStatus", () => {
       it.effect("uses the app-server account and model list for provider status", () =>
         Effect.gen(function* () {
-          const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          const status = yield* checkCodexProviderStatus(() =>
             Effect.succeed(
               makeCodexProbeSnapshot({
                 skills: [
@@ -340,13 +280,14 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
               }),
             ),
           );
+
+          assert.strictEqual(status.provider, "codex");
           assert.strictEqual(status.status, "ready");
           assert.strictEqual(status.installed, true);
           assert.strictEqual(status.version, "1.0.0");
           assert.strictEqual(status.auth.status, "authenticated");
           assert.strictEqual(status.auth.type, "chatgpt");
-          assert.strictEqual(status.auth.label, "ChatGPT Pro 20x Subscription");
-          assert.strictEqual(status.auth.email, "test@example.com");
+          assert.strictEqual(status.auth.label, "ChatGPT Pro Subscription");
           assert.deepStrictEqual(status.models, [
             {
               slug: "gpt-live-codex",
@@ -369,7 +310,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
 
       it.effect("returns unauthenticated when app-server requires OpenAI auth", () =>
         Effect.gen(function* () {
-          const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          const status = yield* checkCodexProviderStatus(() =>
             Effect.succeed(
               makeCodexProbeSnapshot({
                 account: {
@@ -393,7 +334,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
         "returns ready with unknown auth when app-server does not require OpenAI auth",
         () =>
           Effect.gen(function* () {
-            const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+            const status = yield* checkCodexProviderStatus(() =>
               Effect.succeed(
                 makeCodexProbeSnapshot({
                   account: {
@@ -411,7 +352,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
 
       it.effect("returns an api key label for codex api key auth", () =>
         Effect.gen(function* () {
-          const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          const status = yield* checkCodexProviderStatus(() =>
             Effect.succeed(
               makeCodexProbeSnapshot({
                 account: {
@@ -429,29 +370,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
         }),
       );
 
-      it.effect("returns an Amazon Bedrock label for codex Bedrock auth", () =>
-        Effect.gen(function* () {
-          const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
-            Effect.succeed(
-              makeCodexProbeSnapshot({
-                account: {
-                  account: { type: "amazonBedrock" },
-                  requiresOpenaiAuth: false,
-                },
-              }),
-            ),
-          );
-
-          assert.strictEqual(status.status, "ready");
-          assert.strictEqual(status.auth.status, "authenticated");
-          assert.strictEqual(status.auth.type, "amazonBedrock");
-          assert.strictEqual(status.auth.label, "Amazon Bedrock");
-        }),
-      );
-
       it.effect("returns unavailable when codex is missing", () =>
         Effect.gen(function* () {
-          const status = yield* checkCodexProviderStatus(defaultCodexSettings, () =>
+          const status = yield* checkCodexProviderStatus(() =>
             Effect.fail(
               new CodexErrors.CodexAppServerSpawnError({
                 command: "codex app-server",
@@ -459,6 +380,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
               }),
             ),
           );
+          assert.strictEqual(status.provider, "codex");
           assert.strictEqual(status.status, "error");
           assert.strictEqual(status.installed, false);
           assert.strictEqual(status.auth.status, "unknown");
@@ -466,28 +388,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
             status.message,
             "Codex CLI (`codex`) is not installed or not on PATH.",
           );
-        }),
-      );
-
-      it.effect("closes the app-server probe scope when provider status times out", () =>
-        Effect.gen(function* () {
-          const killCalls = yield* Ref.make(0);
-          const statusFiber = yield* checkCodexProviderStatus(defaultCodexSettings).pipe(
-            Effect.provide(hangingScopedSpawnerLayer(killCalls)),
-            Effect.forkChild,
-          );
-
-          yield* Effect.yieldNow;
-          yield* TestClock.adjust("11 seconds");
-          yield* Effect.yieldNow;
-
-          const status = yield* Fiber.join(statusFiber);
-          assert.strictEqual(status.status, "error");
-          assert.strictEqual(
-            status.message,
-            "Timed out while checking Codex app-server provider status.",
-          );
-          assert.strictEqual(yield* Ref.get(killCalls), 1);
         }),
       );
     });
@@ -620,7 +520,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
             Schema.decodeSync(ServerSettings)(
               deepMerge(DEFAULT_SERVER_SETTINGS, {
                 providers: {
-                  claudeAgent: { enabled: false },
+                  codex: { enabled: false },
                   cursor: { enabled: false },
                 },
               }),
@@ -640,13 +540,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
                 spawnCount += 1;
                 const joined = args.join(" ");
                 if (joined === "--version") {
-                  if (command === "codex") {
-                    return { stdout: "codex 1.0.0\n", stderr: "", code: 0 };
-                  }
                   return { stdout: "claude 1.0.0\n", stderr: "", code: 0 };
-                }
-                if (joined === "login status") {
-                  return { stdout: "Logged in\n", stderr: "", code: 0 };
                 }
                 if (joined === "auth status") {
                   return { stdout: '{"authenticated":true}\n', stderr: "", code: 0 };
@@ -665,8 +559,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
             const refreshed = yield* Effect.gen(function* () {
               for (let remainingAttempts = 50; remainingAttempts > 0; remainingAttempts -= 1) {
                 const providers = yield* registry.getProviders;
-                const codexProvider = providers.find((provider) => provider.provider === "codex");
-                if (codexProvider?.status === "ready") {
+                const claudeProvider = providers.find(
+                  (provider) => provider.provider === "claudeAgent",
+                );
+                if (claudeProvider?.status === "ready") {
                   return providers;
                 }
                 yield* Effect.sleep("10 millis");
@@ -674,130 +570,8 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
               return yield* registry.getProviders;
             });
             assert.strictEqual(
-              refreshed.find((provider) => provider.provider === "codex")?.status,
+              refreshed.find((provider) => provider.provider === "claudeAgent")?.status,
               "ready",
-            );
-          }).pipe(Effect.provide(runtimeServices));
-        }),
-      );
-
-      // This test intentionally avoids `mockCommandSpawnerLayer` so the real
-      // `probeCodexAppServerProvider` path runs — including the full
-      // `codex app-server` RPC handshake via `CodexClient.layerCommand`.
-      // We point `binaryPath` at a name that cannot exist on any machine so
-      // the real `ChildProcessSpawner` deterministically returns ENOENT; the
-      // probe wraps that as `CodexAppServerSpawnError` and
-      // `checkCodexProviderStatus` turns it into the user-visible "not
-      // installed" error snapshot. If the aggregator's `syncLiveSources`
-      // breaks — the `codex_personal`-never-probes bug we are guarding
-      // against — that snapshot never lands in `getProviders` and the
-      // assertions below fail.
-      it.effect("propagates real Codex probe failures to the aggregator at boot", () =>
-        Effect.gen(function* () {
-          const missingBinary = `t3code_codex_missing_`;
-          const serverSettings = yield* makeMutableServerSettingsService(
-            decodeServerSettings(
-              deepMerge(encodedDefaultServerSettings, {
-                providers: {
-                  // Disable every built-in probe that would otherwise spawn
-                  // on the CI host. `enabled: false` short-circuits each
-                  // driver's probe *before* it touches the spawner, so the
-                  // test environment stays isolated from the dev
-                  // machine's PATH.
-                  codex: { enabled: false },
-                  claudeAgent: { enabled: false },
-                  cursor: { enabled: false },
-                  opencode: { enabled: false },
-                },
-                // `providerInstances` keys are branded `ProviderInstanceId`;
-                // the branded index signature rejects plain string literals
-                // at the TS level even though the runtime schema happily
-                // accepts + decodes them. Cast the patch to `unknown` so
-                // the `Schema.decodeSync` below does the real validation.
-                providerInstances: {
-                  // Matches the shape the user had in `.t3/dev/settings.json`
-                  // when the bug was reported: a custom enabled Codex instance
-                  // pointing at a binary the server has to actually spawn.
-                  codex_personal: {
-                    driver: "codex",
-                    displayName: "Codex Personal",
-                    enabled: true,
-                    config: {
-                      binaryPath: missingBinary,
-                      homePath: `/tmp/${missingBinary}_home`,
-                    },
-                  },
-                } as unknown as ContractServerSettings["providerInstances"],
-              }),
-            ),
-          );
-          const scope = yield* Scope.make();
-          yield* Effect.addFinalizer(() => Scope.close(scope, Exit.void));
-          const providerRegistryLayer = ProviderRegistryLive.pipe(
-            Layer.provideMerge(ProviderInstanceRegistryHydrationLive),
-            Layer.provideMerge(Layer.succeed(ServerSettingsService, serverSettings)),
-            Layer.provideMerge(
-              ServerConfig.layerTest(process.cwd(), {
-                prefix: "t3-provider-registry-",
-              }),
-            ),
-            Layer.provideMerge(
-              Layer.succeed(OpenCodeProvider, {
-                getSnapshot: Effect.succeed(fakeOpenCodeSnapshot),
-                refresh: Effect.succeed(fakeOpenCodeSnapshot),
-                streamChanges: Stream.empty,
-              }),
-            ),
-            Layer.provideMerge(
-              mockCommandSpawnerLayer((command, args) => {
-                const joined = args.join(" ");
-                if (joined === "--version") {
-                  if (command === "codex") {
-                    return { stdout: "codex 1.0.0\n", stderr: "", code: 0 };
-                  }
-                  return { stdout: "", stderr: "spawn ENOENT", code: 1 };
-                }
-                if (joined === "about --format json") {
-                  return {
-                    stdout: JSON.stringify({
-                      cliVersion: "2026.04.09-f2b0fcd",
-                      userEmail: null,
-                    }),
-                    stderr: "",
-                    code: 0,
-                  };
-                }
-                if (joined === "about") {
-                  return { stdout: "", stderr: "spawn ENOENT", code: 1 };
-                }
-                if (joined === "login status") {
-                  return { stdout: "Logged in\n", stderr: "", code: 0 };
-                }
-                throw new Error(`Unexpected args: ${joined}`);
-              }),
-            ),
-          );
-          const runtimeServices = yield* Layer.build(providerRegistryLayer).pipe(
-            Scope.provide(scope),
-          );
-
-          yield* Effect.gen(function* () {
-            const registry = yield* ProviderRegistry;
-
-            const refreshed = yield* registry.refresh("codex");
-            assert.strictEqual(
-              refreshed.find((status) => status.provider === "codex")?.status,
-              "ready",
-            );
-            assert.strictEqual(
-              codexPersonal?.status,
-              "error",
-              "Real Codex probe against a missing binary should surface as 'error' in the aggregator",
-            );
-            assert.strictEqual(codexPersonal?.installed, false);
-            assert.strictEqual(
-              codexPersonal?.message,
-              "Codex CLI (`codex`) is not installed or not on PATH.",
             );
           }).pipe(Effect.provide(runtimeServices));
         }),
@@ -811,6 +585,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
               Schema.decodeSync(ServerSettings)(
                 deepMerge(DEFAULT_SERVER_SETTINGS, {
                   providers: {
+                    codex: {
+                      enabled: false,
+                    },
                     cursor: {
                       enabled: false,
                     },
@@ -836,9 +613,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest(), T
                   const joined = args.join(" ");
                   if (joined === "--version") {
                     return { stdout: `${command} 1.0.0\n`, stderr: "", code: 0 };
-                  }
-                  if (joined === "login status") {
-                    return { stdout: "Logged in\n", stderr: "", code: 0 };
                   }
                   if (joined === "auth status") {
                     return { stdout: '{"authenticated":true}\n', stderr: "", code: 0 };

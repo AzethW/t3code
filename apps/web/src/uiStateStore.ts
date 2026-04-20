@@ -154,7 +154,8 @@ function sanitizePersistedThreadDismissedStatusKeys(
   );
 }
 
-function hydratePersistedProjectState(parsed: PersistedUiState): void {
+export function hydratePersistedProjectState(parsed: PersistedUiState): void {
+  persistedCollapsedProjectCwds.clear();
   persistedExpandedProjectCwds.clear();
   persistedProjectOrderCwds.length = 0;
   persistedProjectStateUsesLegacyShape = !Array.isArray(parsed.collapsedProjectCwds);
