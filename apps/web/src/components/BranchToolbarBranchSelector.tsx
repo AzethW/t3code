@@ -363,7 +363,7 @@ export function BranchToolbarBranchSelector({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to switch ref.",
+            title: "Failed to checkout branch.",
             description: toBranchActionErrorMessage(error),
           }),
         );
@@ -395,7 +395,7 @@ export function BranchToolbarBranchSelector({
         toastManager.add(
           stackedThreadToast({
             type: "error",
-            title: "Failed to create and switch ref.",
+            title: "Failed to create and checkout branch.",
             description: toBranchActionErrorMessage(error),
           }),
         );

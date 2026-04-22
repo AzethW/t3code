@@ -587,13 +587,7 @@ const PairingLinkListRow = memo(function PairingLinkListRow({
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: canCopyToClipboard
-            ? kind === "hosted-link"
-              ? "Could not copy hosted app link"
-              : kind === "link"
-                ? "Could not copy pairing URL"
-                : "Could not copy pairing code"
-            : "Clipboard copy unavailable",
+          title: canCopyToClipboard ? "Could not copy pairing URL" : "Clipboard copy unavailable",
           description: canCopyToClipboard ? error.message : "Showing the full value instead.",
         }),
       );
@@ -1796,7 +1790,7 @@ export function ConnectionsSettings() {
       toastManager.add(
         stackedThreadToast({
           type: "error",
-          title: "Could not connect backend",
+          title: "Could not reconnect backend",
           description: message,
         }),
       );

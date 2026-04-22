@@ -31,6 +31,7 @@ import {
   buildBooleanOptionDescriptor,
   buildSelectOptionDescriptor,
   buildServerProvider,
+  AUTH_PROBE_TIMEOUT_MS,
   DEFAULT_TIMEOUT_MS,
   detailFromResult,
   isCommandMissingCause,
@@ -781,7 +782,35 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
   const slashCommands = capabilities?.slashCommands ?? [];
   const dedupedSlashCommands = dedupeSlashCommands(slashCommands);
 
-  if (!capabilities) {
+  // ── Auth check + subscription detection ────────────────────────────
+
+  const authProbe = yield* runClaudeCommand(["auth", "status"]).pipe(
+    Effect.timeoutOption(AUTH_PROBE_TIMEOUT_MS),
+    Effect.result,
+  );
+
+  // Determine subscription type from multiple sources (cheapest first):
+  // 1. `claude auth status` JSON output (may or may not contain it)
+  // 2. Cached SDK probe (spawns a Claude process on miss, reads
+  //    `initializationResult()` for account metadata, then aborts
+  //    immediately — no API tokens are consumed)
+
+  let subscriptionType: string | undefined;
+  let authMethod: string | undefined;
+
+  if (Result.isSuccess(authProbe) && Option.isSome(authProbe.success)) {
+    subscriptionType = extractSubscriptionTypeFromOutput(authProbe.success.value);
+    authMethod = extractClaudeAuthMethodFromOutput(authProbe.success.value);
+  }
+
+  if (!subscriptionType && resolveSubscriptionType) {
+    subscriptionType = yield* resolveSubscriptionType(claudeSettings.binaryPath);
+  }
+
+  // ── Handle auth results (same logic as before, adjusted models) ──
+
+  if (Result.isFailure(authProbe)) {
+    const error = authProbe.failure;
     return buildServerProvider({
       presentation: CLAUDE_PRESENTATION,
       enabled: claudeSettings.enabled,
