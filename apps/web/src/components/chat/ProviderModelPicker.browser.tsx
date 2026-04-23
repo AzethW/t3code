@@ -1,5 +1,6 @@
 import { type ProviderKind, type ServerProvider } from "@t3tools/contracts";
 import { EnvironmentId } from "@t3tools/contracts";
+import { createModelCapabilities } from "@t3tools/shared/model";
 import { page, userEvent } from "vitest/browser";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render } from "vitest-browser-react";
@@ -66,37 +67,6 @@ vi.mock("../../environments/runtime", () => {
   };
 });
 
-  return {
-    getEnvironmentHttpBaseUrl: () => "http://localhost:3000",
-    getSavedEnvironmentRecord: () => null,
-    getSavedEnvironmentRuntimeState: () => null,
-    hasSavedEnvironmentRegistryHydrated: () => true,
-    listSavedEnvironmentRecords: () => [],
-    resetSavedEnvironmentRegistryStoreForTests: vi.fn(),
-    resetSavedEnvironmentRuntimeStoreForTests: vi.fn(),
-    resolveEnvironmentHttpUrl: (_environmentId: unknown, path: string) =>
-      new URL(path, "http://localhost:3000").toString(),
-    waitForSavedEnvironmentRegistryHydration: async () => undefined,
-    addSavedEnvironment: vi.fn(),
-    disconnectSavedEnvironment: vi.fn(),
-    ensureEnvironmentConnectionBootstrapped: async () => undefined,
-    getPrimaryEnvironmentConnection: () => primaryConnection,
-    readEnvironmentConnection: () => primaryConnection,
-    reconnectSavedEnvironment: vi.fn(),
-    removeSavedEnvironment: vi.fn(),
-    requireEnvironmentConnection: () => primaryConnection,
-    resetEnvironmentServiceForTests: vi.fn(),
-    startEnvironmentConnectionService: vi.fn(),
-    subscribeEnvironmentConnections: () => () => {},
-    useSavedEnvironmentRegistryStore: (
-      selector: (state: { byId: Record<string, never> }) => unknown,
-    ) => selector({ byId: {} }),
-    useSavedEnvironmentRuntimeStore: (
-      selector: (state: { byId: Record<string, never> }) => unknown,
-    ) => selector({ byId: {} }),
-  };
-});
-
 function selectDescriptor(
   id: string,
   label: string,
@@ -123,8 +93,7 @@ function booleanDescriptor(id: string, label: string) {
 
 const TEST_PROVIDERS: ReadonlyArray<ServerProvider> = [
   {
-    driver: ProviderDriverKind.make("codex"),
-    instanceId: ProviderInstanceId.make("codex"),
+    provider: "codex",
     displayName: "Codex",
     enabled: true,
     installed: true,
@@ -168,8 +137,7 @@ const TEST_PROVIDERS: ReadonlyArray<ServerProvider> = [
     ],
   },
   {
-    driver: ProviderDriverKind.make("claudeAgent"),
-    instanceId: ProviderInstanceId.make("claudeAgent"),
+    provider: "claudeAgent",
     displayName: "Claude",
     enabled: true,
     installed: true,
@@ -237,8 +205,7 @@ const OPENCODE_INSTANCE_ID = ProviderInstanceId.make("opencode");
 
 function buildCodexProvider(models: ServerProvider["models"]): ServerProvider {
   return {
-    driver: ProviderDriverKind.make("codex"),
-    instanceId: ProviderInstanceId.make("codex"),
+    provider: "codex",
     displayName: "Codex",
     enabled: true,
     installed: true,
@@ -539,13 +506,15 @@ describe("ProviderModelPicker", () => {
           subProvider: "GitHub Copilot",
           shortName: "Opus 4.5",
           isCustom: false,
-          capabilities: {
-            reasoningEffortLevels: [effort("low"), effort("medium", true), effort("high")],
-            supportsFastMode: false,
-            supportsThinkingToggle: false,
-            contextWindowOptions: [],
-            promptInjectedEffortLevels: [],
-          },
+          capabilities: createModelCapabilities({
+            optionDescriptors: [
+              selectDescriptor("reasoningEffort", "Reasoning", [
+                { id: "low", label: "low" },
+                { id: "medium", label: "medium", isDefault: true },
+                { id: "high", label: "high" },
+              ]),
+            ],
+          }),
         },
       ]),
     ];
@@ -733,13 +702,16 @@ describe("ProviderModelPicker", () => {
           slug: "gpt-5-codex",
           name: "GPT-5 Codex",
           isCustom: false,
-          capabilities: {
-            reasoningEffortLevels: [effort("low"), effort("medium", true), effort("high")],
-            supportsFastMode: true,
-            supportsThinkingToggle: false,
-            contextWindowOptions: [],
-            promptInjectedEffortLevels: [],
-          },
+          capabilities: createModelCapabilities({
+            optionDescriptors: [
+              selectDescriptor("reasoningEffort", "Reasoning", [
+                { id: "low", label: "low" },
+                { id: "medium", label: "medium", isDefault: true },
+                { id: "high", label: "high" },
+              ]),
+              booleanDescriptor("fastMode", "Fast Mode"),
+            ],
+          }),
         },
       ]),
       buildOpenCodeProvider([
@@ -748,13 +720,15 @@ describe("ProviderModelPicker", () => {
           name: "Claude Opus 4.7",
           subProvider: "GitHub Copilot",
           isCustom: false,
-          capabilities: {
-            reasoningEffortLevels: [effort("low"), effort("medium", true), effort("high")],
-            supportsFastMode: false,
-            supportsThinkingToggle: false,
-            contextWindowOptions: [],
-            promptInjectedEffortLevels: [],
-          },
+          capabilities: createModelCapabilities({
+            optionDescriptors: [
+              selectDescriptor("reasoningEffort", "Reasoning", [
+                { id: "low", label: "low" },
+                { id: "medium", label: "medium", isDefault: true },
+                { id: "high", label: "high" },
+              ]),
+            ],
+          }),
         },
       ]),
     ];
@@ -787,13 +761,15 @@ describe("ProviderModelPicker", () => {
           name: "Claude Opus 4.7",
           subProvider: "GitHub Copilot",
           isCustom: false,
-          capabilities: {
-            reasoningEffortLevels: [effort("low"), effort("medium", true), effort("high")],
-            supportsFastMode: false,
-            supportsThinkingToggle: false,
-            contextWindowOptions: [],
-            promptInjectedEffortLevels: [],
-          },
+          capabilities: createModelCapabilities({
+            optionDescriptors: [
+              selectDescriptor("reasoningEffort", "Reasoning", [
+                { id: "low", label: "low" },
+                { id: "medium", label: "medium", isDefault: true },
+                { id: "high", label: "high" },
+              ]),
+            ],
+          }),
         },
       ]),
       {
@@ -803,18 +779,17 @@ describe("ProviderModelPicker", () => {
             slug: "claude-opus-4-6",
             name: "Claude Opus 4.6",
             isCustom: false,
-            capabilities: {
-              reasoningEffortLevels: [
-                effort("low"),
-                effort("medium", true),
-                effort("high"),
-                effort("max"),
+            capabilities: createModelCapabilities({
+              optionDescriptors: [
+                selectDescriptor("effort", "Reasoning", [
+                  { id: "low", label: "low" },
+                  { id: "medium", label: "medium", isDefault: true },
+                  { id: "high", label: "high" },
+                  { id: "max", label: "max" },
+                ]),
+                booleanDescriptor("thinking", "Thinking"),
               ],
-              supportsFastMode: false,
-              supportsThinkingToggle: true,
-              contextWindowOptions: [],
-              promptInjectedEffortLevels: [],
-            },
+            }),
           },
         ],
       },

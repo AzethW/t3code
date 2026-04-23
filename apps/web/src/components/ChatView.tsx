@@ -1,7 +1,6 @@
 import {
   type ApprovalRequestId,
-  DEFAULT_MODEL,
-  defaultInstanceIdForDriver,
+  DEFAULT_MODEL_BY_PROVIDER,
   type EnvironmentId,
   type MessageId,
   type ModelSelection,
@@ -27,7 +26,11 @@ import {
   scopeProjectRef,
   scopeThreadRef,
 } from "@t3tools/client-runtime";
-import { applyClaudePromptEffortPrefix, createModelSelection } from "@t3tools/shared/model";
+import {
+  applyClaudePromptEffortPrefix,
+  createModelSelection,
+  resolvePromptInjectedEffort,
+} from "@t3tools/shared/model";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@t3tools/shared/projectScripts";
 import { truncate } from "@t3tools/shared/String";
 import { Debouncer } from "@tanstack/react-pacer";

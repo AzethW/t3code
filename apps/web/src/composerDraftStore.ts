@@ -1,18 +1,11 @@
 import {
-  CURSOR_REASONING_OPTIONS,
   DEFAULT_MODEL_BY_PROVIDER,
-  type CursorModelOptions,
-  type CursorReasoningOption,
-  ClaudeAgentEffort,
-  CodexReasoningEffort,
   type EnvironmentId,
-  type GeminiThinkingBudget,
-  type GeminiThinkingLevel,
   ModelSelection,
   ProjectId,
   ProviderInstanceId,
   ProviderInteractionMode,
-  ProviderDriverKind,
+  ProviderKind,
   ProviderOptionSelection,
   RuntimeMode,
   type ServerProvider,
@@ -34,7 +27,7 @@ import { DeepMutable } from "effect/Types";
 import { createModelSelection, normalizeModelSlug } from "@t3tools/shared/model";
 import { useMemo } from "react";
 import { getLocalStorageItem } from "./hooks/useLocalStorage";
-import { buildModelSelection, resolveAppModelSelection } from "./modelSelection";
+import { resolveAppModelSelection } from "./modelSelection";
 import { DEFAULT_INTERACTION_MODE, DEFAULT_RUNTIME_MODE, type ChatImageAttachment } from "./types";
 import {
   type TerminalContextDraft,
@@ -125,7 +118,7 @@ type PersistedComposerThreadDraftState = typeof PersistedComposerThreadDraftStat
  * deriving per-provider option bundles for downstream consumers.
  */
 type ProviderOptionSelectionsByProvider = Partial<
-  Record<string, ReadonlyArray<ProviderOptionSelection>>
+  Record<ProviderKind, ReadonlyArray<ProviderOptionSelection>>
 >;
 
 type LegacyCodexFields = {
@@ -366,14 +359,14 @@ interface ComposerDraftStoreState {
   setModelOptions: (
     threadRef: ComposerThreadTarget,
     modelOptions:
-      | Partial<Record<string, ReadonlyArray<ProviderOptionSelection>>>
+      | Partial<Record<ProviderKind, ReadonlyArray<ProviderOptionSelection>>>
       | null
       | undefined,
   ) => void;
   applyStickyState: (threadRef: ComposerThreadTarget) => void;
   setProviderModelOptions: (
     threadRef: ComposerThreadTarget,
-    provider: ProviderDriverKind,
+    provider: ProviderKind,
     nextProviderOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
     options?: {
       model?: string | null | undefined;
@@ -429,17 +422,17 @@ function providerSelectionsFromModelSelection(
   if (!options || options.length === 0) {
     return null;
   }
-  return { [modelSelection.instanceId]: options };
+  return { [modelSelection.provider]: options } as ProviderOptionSelectionsByProvider;
 }
 
 function modelSelectionByProviderToOptions(
-  map: Partial<Record<string, ModelSelection>> | null | undefined,
+  map: Partial<Record<ProviderKind, ModelSelection>> | null | undefined,
 ): ProviderOptionSelectionsByProvider | null {
   if (!map) return null;
-  const result: ProviderOptionSelectionsByProvider = {};
+  const result: Partial<Record<ProviderKind, ReadonlyArray<ProviderOptionSelection>>> = {};
   for (const [provider, selection] of Object.entries(map)) {
     if (selection?.options && selection.options.length > 0) {
-      result[provider] = selection.options;
+      result[provider as ProviderKind] = selection.options;
     }
   }
   return Object.keys(result).length > 0 ? result : null;
@@ -452,14 +445,15 @@ function cloneModelSelection(selection: ModelSelection): DeepMutable<ModelSelect
   } as DeepMutable<ModelSelection>;
 }
 
-function compactModelSelectionByProvider(
-  selections: Partial<Record<ProviderInstanceId, ModelSelection>>,
-): DeepMutable<Record<ProviderInstanceId, ModelSelection>> {
+function cloneModelSelectionByProvider(
+  selections: Partial<Record<ProviderKind, ModelSelection>>,
+): DeepMutable<Partial<Record<ProviderKind, ModelSelection>>> {
   return Object.fromEntries(
-    Object.entries(selections)
-      .filter((entry): entry is [string, ModelSelection] => entry[1] !== undefined)
-      .map(([provider, selection]) => [provider, cloneModelSelection(selection)]),
-  ) as DeepMutable<Record<ProviderInstanceId, ModelSelection>>;
+    Object.entries(selections).map(([provider, selection]) => [
+      provider,
+      selection ? cloneModelSelection(selection) : selection,
+    ]),
+  ) as DeepMutable<Partial<Record<ProviderKind, ModelSelection>>>;
 }
 
 const EMPTY_PERSISTED_DRAFT_STORE_STATE = Object.freeze<PersistedComposerDraftStoreState>({
@@ -591,26 +585,6 @@ function normalizeProviderKind(value: unknown): ProviderKind | null {
 }
 
 /**
- * Match the `ProviderInstanceId` slug pattern (letter followed by
- * letters/digits/`-`/`_`, 1..64 chars). Permissive validator — the schema
- * layer owns authoritative validation; this is used inline to gate typed
- * writes to the draft's instance-keyed maps without pulling the full
- * Effect Schema runtime into the hot path.
- */
-const PROVIDER_INSTANCE_ID_PATTERN = /^[a-zA-Z][a-zA-Z0-9_-]{0,63}$/;
-
-/**
- * Coerce an arbitrary persisted value into a valid `ProviderInstanceId`. Used
- * wherever we need to accept both legacy driver-kind keys and custom instance
- * slugs (e.g. `codex_personal`) as routing keys.
- */
-function normalizeProviderInstanceId(value: unknown): ProviderInstanceId | null {
-  if (typeof value !== "string") return null;
-  if (!PROVIDER_INSTANCE_ID_PATTERN.test(value)) return null;
-  return value as ProviderInstanceId;
-}
-
-/**
  * Coerce an unknown value into a `ReadonlyArray<ProviderOptionSelection>`.
  * Accepts either:
  *   - the v3 representation: an array of `{ id, value }` entries
@@ -651,6 +625,27 @@ function coerceProviderOptionSelections(
   return undefined;
 }
 
+function coerceLegacyGeminiThinkingSelections(
+  value: unknown,
+): ReadonlyArray<ProviderOptionSelection> | undefined {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+
+  const record = value as Record<string, unknown>;
+  const thinkingLevel =
+    record.thinkingLevel === "LOW" || record.thinkingLevel === "HIGH"
+      ? record.thinkingLevel
+      : undefined;
+  const thinkingBudget =
+    record.thinkingBudget === -1 || record.thinkingBudget === 0 || record.thinkingBudget === 512
+      ? String(record.thinkingBudget)
+      : undefined;
+  const nextValue = thinkingLevel ?? thinkingBudget;
+
+  return nextValue ? [{ id: "thinking", value: nextValue }] : undefined;
+}
+
 /**
  * Normalize a per-provider options bag from either the v3 or legacy v2 shape.
  *
@@ -664,166 +659,42 @@ function normalizeProviderModelOptions(
   legacy?: LegacyCodexFields,
 ): ProviderOptionSelectionsByProvider | null {
   const candidate = value && typeof value === "object" ? (value as Record<string, unknown>) : null;
-  const codexCandidate =
-    candidate?.codex && typeof candidate.codex === "object"
-      ? (candidate.codex as Record<string, unknown>)
-      : null;
-  const claudeCandidate =
-    candidate?.claudeAgent && typeof candidate.claudeAgent === "object"
-      ? (candidate.claudeAgent as Record<string, unknown>)
-      : null;
-  const geminiCandidate =
-    candidate?.gemini && typeof candidate.gemini === "object"
-      ? (candidate.gemini as Record<string, unknown>)
-      : null;
-  const cursorCandidate =
-    candidate?.cursor && typeof candidate.cursor === "object"
-      ? (candidate.cursor as Record<string, unknown>)
-      : null;
-  const openCodeCandidate =
-    candidate?.opencode && typeof candidate.opencode === "object"
-      ? (candidate.opencode as Record<string, unknown>)
-      : null;
-
-  const isCodexReasoningEffort = Schema.is(CodexReasoningEffort);
-  const isClaudeAgentEffort = Schema.is(ClaudeAgentEffort);
-
-  const codexReasoningEffort = isCodexReasoningEffort(codexCandidate?.reasoningEffort)
-    ? codexCandidate.reasoningEffort
-    : provider === "codex"
-      ? isCodexReasoningEffort(legacy?.effort)
-        ? legacy.effort
-        : undefined
-      : undefined;
-  const codexFastMode =
-    codexCandidate?.fastMode === true
-      ? true
-      : codexCandidate?.fastMode === false
-        ? false
-        : (provider === "codex" && legacy?.codexFastMode === true) ||
-            (typeof legacy?.serviceTier === "string" && legacy.serviceTier === "fast")
-          ? true
-          : undefined;
-  const codex =
-    codexReasoningEffort !== undefined || codexFastMode !== undefined
-      ? {
-          ...(codexReasoningEffort !== undefined ? { reasoningEffort: codexReasoningEffort } : {}),
-          ...(codexFastMode !== undefined ? { fastMode: codexFastMode } : {}),
-        }
-      : undefined;
-
-  const claudeThinking =
-    claudeCandidate?.thinking === true
-      ? true
-      : claudeCandidate?.thinking === false
-        ? false
-        : undefined;
-  const claudeEffort = isClaudeAgentEffort(claudeCandidate?.effort)
-    ? claudeCandidate.effort
-    : undefined;
-  const claudeFastMode =
-    claudeCandidate?.fastMode === true
-      ? true
-      : claudeCandidate?.fastMode === false
-        ? false
-        : undefined;
-  const claudeContextWindow =
-    typeof claudeCandidate?.contextWindow === "string" && claudeCandidate.contextWindow.length > 0
-      ? claudeCandidate.contextWindow
-      : undefined;
-  const claude =
-    claudeThinking !== undefined ||
-    claudeEffort !== undefined ||
-    claudeFastMode !== undefined ||
-    claudeContextWindow !== undefined
-      ? {
-          ...(claudeThinking !== undefined ? { thinking: claudeThinking } : {}),
-          ...(claudeEffort !== undefined ? { effort: claudeEffort } : {}),
-          ...(claudeFastMode !== undefined ? { fastMode: claudeFastMode } : {}),
-          ...(claudeContextWindow !== undefined ? { contextWindow: claudeContextWindow } : {}),
-        }
-      : undefined;
-
-  const geminiThinkingLevel: GeminiThinkingLevel | undefined =
-    geminiCandidate?.thinkingLevel === "LOW" || geminiCandidate?.thinkingLevel === "HIGH"
-      ? geminiCandidate.thinkingLevel
-      : undefined;
-  const geminiThinkingBudget: GeminiThinkingBudget | undefined =
-    geminiCandidate?.thinkingBudget === -1 ||
-    geminiCandidate?.thinkingBudget === 0 ||
-    geminiCandidate?.thinkingBudget === 512
-      ? geminiCandidate.thinkingBudget
-      : undefined;
-  const gemini =
-    geminiThinkingLevel !== undefined || geminiThinkingBudget !== undefined
-      ? {
-          ...(geminiThinkingLevel !== undefined ? { thinkingLevel: geminiThinkingLevel } : {}),
-          ...(geminiThinkingBudget !== undefined ? { thinkingBudget: geminiThinkingBudget } : {}),
-        }
-      : undefined;
-
-  const cursorReasoningRaw = cursorCandidate?.reasoning;
-  const cursorReasoning: CursorReasoningOption | undefined =
-    typeof cursorReasoningRaw === "string" &&
-    (CURSOR_REASONING_OPTIONS as readonly string[]).includes(cursorReasoningRaw)
-      ? (cursorReasoningRaw as CursorReasoningOption)
-      : undefined;
-  const cursorFastMode =
-    cursorCandidate?.fastMode === true
-      ? true
-      : cursorCandidate?.fastMode === false
-        ? false
-        : undefined;
-  const cursorThinking =
-    cursorCandidate?.thinking === true
-      ? true
-      : cursorCandidate?.thinking === false
-        ? false
-        : undefined;
-  const cursorContextWindow =
-    typeof cursorCandidate?.contextWindow === "string" && cursorCandidate.contextWindow.length > 0
-      ? cursorCandidate.contextWindow
-      : undefined;
-
-  const cursor: CursorModelOptions | undefined =
-    cursorCandidate !== null
-      ? (() => {
-          const nextCursor = {
-            ...(cursorReasoning ? { reasoning: cursorReasoning } : {}),
-            ...(cursorFastMode !== undefined ? { fastMode: cursorFastMode } : {}),
-            ...(cursorThinking !== undefined ? { thinking: cursorThinking } : {}),
-            ...(cursorContextWindow !== undefined ? { contextWindow: cursorContextWindow } : {}),
-          } satisfies CursorModelOptions;
-          return Object.keys(nextCursor).length > 0 ? nextCursor : undefined;
-        })()
-      : undefined;
-
-  const openCodeVariant =
-    typeof openCodeCandidate?.variant === "string" && openCodeCandidate.variant.length > 0
-      ? openCodeCandidate.variant
-      : undefined;
-  const openCodeAgent =
-    typeof openCodeCandidate?.agent === "string" && openCodeCandidate.agent.length > 0
-      ? openCodeCandidate.agent
-      : undefined;
-  const opencode =
-    openCodeVariant !== undefined || openCodeAgent !== undefined
-      ? {
-          ...(openCodeVariant !== undefined ? { variant: openCodeVariant } : {}),
-          ...(openCodeAgent !== undefined ? { agent: openCodeAgent } : {}),
-        }
-      : undefined;
-
-  if (!codex && !claude && !gemini && cursor === undefined && !opencode) {
-    return null;
+  const result: Partial<Record<ProviderKind, ReadonlyArray<ProviderOptionSelection>>> = {};
+  for (const providerKey of ["codex", "claudeAgent", "gemini", "cursor", "opencode"] as const) {
+    const selections =
+      providerKey === "gemini"
+        ? (coerceLegacyGeminiThinkingSelections(candidate?.[providerKey]) ??
+          coerceProviderOptionSelections(candidate?.[providerKey]))
+        : coerceProviderOptionSelections(candidate?.[providerKey]);
+    if (selections) {
+      result[providerKey] = selections;
+    }
   }
-  return {
-    ...(codex ? { codex } : {}),
-    ...(claude ? { claudeAgent: claude } : {}),
-    ...(gemini ? { gemini } : {}),
-    ...(cursor !== undefined ? { cursor } : {}),
-    ...(opencode ? { opencode } : {}),
-  };
+
+  // Recover legacy codex fields that lived outside modelOptions.
+  if (provider === "codex" && legacy) {
+    const codexExtras: ProviderOptionSelection[] = [];
+    if (typeof legacy.effort === "string" && legacy.effort.length > 0) {
+      codexExtras.push({ id: "reasoningEffort", value: legacy.effort });
+    }
+    const fastMode =
+      legacy.codexFastMode === true ||
+      (typeof legacy.serviceTier === "string" && legacy.serviceTier === "fast");
+    if (fastMode) {
+      codexExtras.push({ id: "fastMode", value: true });
+    }
+    if (codexExtras.length > 0) {
+      const existing = result.codex ?? [];
+      const existingIds = new Set(existing.map((entry) => entry.id));
+      const merged = [...existing];
+      for (const extra of codexExtras) {
+        if (!existingIds.has(extra.id)) merged.push(extra);
+      }
+      result.codex = merged;
+    }
+  }
+
+  return Object.keys(result).length > 0 ? result : null;
 }
 
 // Returns a model selection whose `instanceId` is a valid
@@ -866,6 +737,10 @@ function normalizeModelSelection(
   if (!model) {
     return null;
   }
+  if (Array.isArray(candidate?.options)) {
+    const selections = coerceProviderOptionSelections(candidate.options);
+    return createModelSelection(provider, model, selections);
+  }
   const modelOptions = normalizeProviderModelOptions(
     candidate?.options ? { [provider]: candidate.options } : legacy?.modelOptions,
     provider,
@@ -887,9 +762,9 @@ type NormalizedModelSelection = Omit<ModelSelection, "instanceId"> & {
 // provider instances.
 
 function legacySyncModelSelectionOptions(
-  modelSelection: NormalizedModelSelection | null,
+  modelSelection: ModelSelection | null,
   modelOptions: ProviderOptionSelectionsByProvider | null | undefined,
-): NormalizedModelSelection | null {
+): ModelSelection | null {
   if (modelSelection === null) {
     return null;
   }
@@ -898,14 +773,10 @@ function legacySyncModelSelectionOptions(
 }
 
 function legacyMergeModelSelectionIntoProviderModelOptions(
-  modelSelection: NormalizedModelSelection | null,
+  modelSelection: ModelSelection | null,
   currentModelOptions: ProviderOptionSelectionsByProvider | null | undefined,
 ): ProviderOptionSelectionsByProvider | null {
   if (!modelSelection?.options || modelSelection.options.length === 0) {
-    return normalizeProviderModelOptions(currentModelOptions);
-  }
-  const kind = normalizeProviderDriverKind(modelSelection.instanceId);
-  if (!kind) {
     return normalizeProviderModelOptions(currentModelOptions);
   }
   return legacyReplaceProviderModelOptions(
@@ -917,7 +788,7 @@ function legacyMergeModelSelectionIntoProviderModelOptions(
 
 function legacyReplaceProviderModelOptions(
   currentModelOptions: ProviderOptionSelectionsByProvider | null | undefined,
-  provider: ProviderDriverKind,
+  provider: ProviderKind,
   nextProviderOptions: ReadonlyArray<ProviderOptionSelection> | null | undefined,
 ): ProviderOptionSelectionsByProvider | null {
   const { [provider]: _discardedProviderModelOptions, ...otherProviderModelOptions } =
@@ -932,14 +803,14 @@ function legacyReplaceProviderModelOptions(
 // ── New helpers for the consolidated representation ────────────────────
 
 function legacyToModelSelectionByProvider(
-  modelSelection: NormalizedModelSelection | null,
+  modelSelection: ModelSelection | null,
   modelOptions: ProviderOptionSelectionsByProvider | null | undefined,
-): Partial<Record<ProviderInstanceId, ModelSelection>> {
-  const result: Partial<Record<ProviderInstanceId, ModelSelection>> = {};
+): Partial<Record<ProviderKind, ModelSelection>> {
+  const result: Partial<Record<ProviderKind, ModelSelection>> = {};
   if (modelOptions) {
     for (const provider of ["codex", "claudeAgent", "gemini", "cursor", "opencode"] as const) {
       const options = modelOptions[provider];
-      if (options && Object.keys(options).length > 0) {
+      if (options && options.length > 0) {
         result[provider] = createModelSelection(
           provider,
           modelSelection?.provider === provider
@@ -1684,7 +1555,7 @@ function normalizePersistedDraftsByThreadId(
       ...(terminalContexts.length > 0 ? { terminalContexts } : {}),
       ...(hasModelData
         ? {
-            modelSelectionByProvider: compactModelSelectionByProvider(modelSelectionByProvider),
+            modelSelectionByProvider: cloneModelSelectionByProvider(modelSelectionByProvider),
             activeProvider,
           }
         : {}),
@@ -1788,9 +1659,7 @@ function partializeComposerDraftStoreState(
         : {}),
       ...(hasModelData
         ? {
-            modelSelectionByProvider: compactModelSelectionByProvider(
-              draft.modelSelectionByProvider,
-            ),
+            modelSelectionByProvider: cloneModelSelectionByProvider(draft.modelSelectionByProvider),
             activeProvider: draft.activeProvider,
           }
         : {}),
@@ -2543,21 +2412,18 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
               "cursor",
               "opencode",
             ] as const) {
-              // Only touch providers explicitly present in the input
-              if (!normalizedOpts || !(provider in normalizedOpts)) continue;
-              const opts = normalizedOpts[provider];
+              if (!modelOptions || !(provider in modelOptions)) continue;
+              const opts = modelOptions[provider];
               const current = nextMap[provider];
-              if (opts) {
+              if (opts && opts.length > 0) {
                 nextMap[provider] = createModelSelection(
                   provider,
                   current?.model ?? DEFAULT_MODEL_BY_PROVIDER[provider],
                   opts,
                 );
               } else if (current?.options) {
-                nextMap[provider] = buildModelSelection({
-                  provider,
-                  model: current.model,
-                });
+                const { options: _, ...rest } = current;
+                nextMap[provider] = rest as ModelSelection;
               }
             }
             if (Equal.equals(base.modelSelectionByProvider, nextMap)) {
@@ -2588,12 +2454,8 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
           const fallbackModel =
             normalizeModelSlug(options?.model, normalizedProvider) ??
             DEFAULT_MODEL_BY_PROVIDER[normalizedProvider];
-          // Normalize just this provider's options
-          const normalizedOpts = normalizeProviderModelOptions(
-            { [normalizedProvider]: nextProviderOptions },
-            normalizedProvider,
-          );
-          const providerOpts = normalizedOpts?.[normalizedProvider];
+          const providerOpts =
+            nextProviderOptions && nextProviderOptions.length > 0 ? nextProviderOptions : undefined;
 
           set((state) => {
             const existing = state.draftsByThreadKey[threadKey];
@@ -2608,11 +2470,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                 currentForProvider?.model ?? fallbackModel,
                 providerOpts,
               );
-            } else if (currentForProvider?.options) {
-              nextMap[normalizedProvider] = buildModelSelection({
-                provider: normalizedProvider,
-                model: currentForProvider.model,
-              });
+            } else if (currentForProvider && (currentForProvider.options?.length ?? 0) > 0) {
+              const { options: _, ...rest } = currentForProvider;
+              nextMap[normalizedProvider] = rest as ModelSelection;
             }
 
             // Handle sticky persistence
@@ -2630,11 +2490,9 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   stickyBase.model,
                   providerOpts,
                 );
-              } else if (stickyBase.options) {
-                nextStickyMap[normalizedProvider] = buildModelSelection({
-                  provider: normalizedProvider,
-                  model: stickyBase.model,
-                });
+              } else if ((stickyBase.options?.length ?? 0) > 0) {
+                const { options: _, ...rest } = stickyBase;
+                nextStickyMap[normalizedProvider] = rest as ModelSelection;
               }
               nextStickyActiveProvider = base.activeProvider ?? instanceKey;
             }

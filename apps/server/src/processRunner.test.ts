@@ -9,74 +9,7 @@ import * as Stream from "effect/Stream";
 import { TestClock } from "effect/testing";
 import { ChildProcessSpawner } from "effect/unstable/process";
 
-import {
-  isWindowsCommandNotFound,
-  ProcessOutputLimitError,
-  ProcessRunner,
-  ProcessTimeoutError,
-  layer as ProcessRunnerLive,
-  type ProcessRunInput,
-} from "./processRunner.ts";
-
-type ChildProcessCommand = {
-  readonly command: string;
-  readonly args: ReadonlyArray<string>;
-};
-
-// Accesses private properties of ChildProcessCommand for testing purposes
-function asChildProcessCommand(command: unknown): ChildProcessCommand {
-  return command as ChildProcessCommand;
-}
-
-function makeHandle(input: {
-  readonly stdout?: string | Stream.Stream<Uint8Array>;
-  readonly stderr?: string | Stream.Stream<Uint8Array>;
-  readonly code?: number;
-  readonly stdin?: ChildProcessSpawner.ChildProcessHandle["stdin"];
-  readonly exitCode?: Effect.Effect<ChildProcessSpawner.ExitCode>;
-}) {
-  return ChildProcessSpawner.makeHandle({
-    pid: ChildProcessSpawner.ProcessId(1),
-    exitCode: input.exitCode ?? Effect.succeed(ChildProcessSpawner.ExitCode(input.code ?? 0)),
-    isRunning: Effect.succeed(false),
-    kill: () => Effect.void,
-    unref: Effect.succeed(Effect.void),
-    stdin: input.stdin ?? Sink.drain,
-    stdout:
-      typeof input.stdout === "string"
-        ? Stream.encodeText(Stream.make(input.stdout))
-        : (input.stdout ?? Stream.empty),
-    stderr:
-      typeof input.stderr === "string"
-        ? Stream.encodeText(Stream.make(input.stderr))
-        : (input.stderr ?? Stream.empty),
-    all: Stream.empty,
-    getInputFd: () => Sink.drain,
-    getOutputFd: () => Stream.empty,
-  });
-}
-
-function makeSpawner(
-  f: (command: ChildProcessCommand) => Effect.Effect<ChildProcessSpawner.ChildProcessHandle>,
-) {
-  return ChildProcessSpawner.make((command) => f(asChildProcessCommand(command)));
-}
-
-const runWith =
-  (spawner: ChildProcessSpawner.ChildProcessSpawner["Service"]) => (input: ProcessRunInput) =>
-    Effect.service(ProcessRunner).pipe(
-      Effect.flatMap((runner) =>
-        runner.run({
-          ...input,
-          shell: input.shell ?? false,
-        }),
-      ),
-      Effect.provide(
-        ProcessRunnerLive.pipe(
-          Layer.provide(Layer.succeed(ChildProcessSpawner.ChildProcessSpawner, spawner)),
-        ),
-      ),
-    );
+import { isWindowsCommandNotFound, runProcess } from "./processRunner.ts";
 
 describe("runProcess", () => {
   it.effect("collects stdout through an injected ChildProcessSpawner", () =>
@@ -277,6 +210,24 @@ describe("runProcess", () => {
       });
     }),
   );
+});
+
+describe("isWindowsCommandNotFound", () => {
+  it("matches the localized German cmd.exe error text", () => {
+    const originalPlatform = process.platform;
+    Object.defineProperty(process, "platform", { value: "win32", configurable: true });
+
+    try {
+      expect(
+        isWindowsCommandNotFound(
+          1,
+          "wird nicht als interner oder externer Befehl, betriebsfahiges Programm oder Batch-Datei erkannt",
+        ),
+      ).toBe(true);
+    } finally {
+      Object.defineProperty(process, "platform", { value: originalPlatform, configurable: true });
+    }
+  });
 });
 
 describe("isWindowsCommandNotFound", () => {

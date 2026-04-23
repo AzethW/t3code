@@ -1,14 +1,8 @@
-import {
-  type ProviderDriverKind,
-  type ProviderInstanceId,
-  type ServerProvider,
-  ServerProvider as ServerProviderSchema,
-} from "@t3tools/contracts";
-import * as Cause from "effect/Cause";
-import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
+import * as nodePath from "node:path";
+import { type ServerProvider, ServerProvider as ServerProviderSchema } from "@t3tools/contracts";
+import { Cause, Effect, FileSystem, Schema } from "effect";
+
+import { writeFileStringAtomically } from "../atomicWrite.ts";
 
 export const PROVIDER_CACHE_IDS = [
   "codex",
@@ -158,10 +152,8 @@ export const readProviderStatusCache = (filePath: string) =>
 export const writeProviderStatusCache = (input: {
   readonly filePath: string;
   readonly provider: ServerProvider;
-}) => {
-  const { updateState: _updateState, ...cacheableProvider } = input.provider;
-  return writeFileStringAtomically({
+}) =>
+  writeFileStringAtomically({
     filePath: input.filePath,
-    contents: `${JSON.stringify(cacheableProvider, null, 2)}\n`,
+    contents: `${JSON.stringify(input.provider, null, 2)}\n`,
   });
-};

@@ -13,22 +13,13 @@ import {
   ProviderInstanceId,
   ThreadId,
   type ModelSelection,
+  type ProviderKind,
   type ProviderOptionSelection,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 
-// The composer draft's `modelSelectionByProvider` and
-// `stickyModelSelectionByProvider` maps are keyed by `ProviderInstanceId`
-// in production; these aliases keep the legacy-key migration tests concise.
-const CODEX_INSTANCE = ProviderInstanceId.make("codex");
-const CLAUDE_AGENT_INSTANCE = ProviderInstanceId.make("claudeAgent");
-const CURSOR_INSTANCE = ProviderInstanceId.make("cursor");
-const CODEX_DRIVER = ProviderDriverKind.make("codex");
-const CLAUDE_AGENT_DRIVER = ProviderDriverKind.make("claudeAgent");
-const CURSOR_DRIVER = ProviderDriverKind.make("cursor");
-
 type ProviderOptionSelectionBag = ReadonlyArray<ProviderOptionSelection>;
-type ProviderOptionSelectionsByProvider = Partial<Record<string, ProviderOptionSelectionBag>>;
+type ProviderOptionSelectionsByProvider = Partial<Record<ProviderKind, ProviderOptionSelectionBag>>;
 
 function toSelections(
   options: Record<string, string | boolean | undefined> | undefined,
@@ -44,11 +35,11 @@ function toSelections(
 }
 
 function selectionsByProvider(
-  options: Partial<Record<ProviderDriverKind, Record<string, string | boolean | undefined>>>,
+  options: Partial<Record<ProviderKind, Record<string, string | boolean | undefined>>>,
 ): ProviderOptionSelectionsByProvider {
   const result: ProviderOptionSelectionsByProvider = {};
   for (const [provider, bag] of Object.entries(options) as Array<
-    [ProviderDriverKind, Record<string, string | boolean | undefined>]
+    [ProviderKind, Record<string, string | boolean | undefined>]
   >) {
     result[provider] = toSelections(bag);
   }
@@ -137,11 +128,11 @@ function modelSelection(
   model: string,
   options?: Record<string, string | boolean | undefined>,
 ): ModelSelection {
-  return createModelSelection(defaultInstanceIdForDriver(provider), model, toSelections(options));
+  return createModelSelection(provider, model, toSelections(options));
 }
 
 function providerModelOptions(
-  options: Partial<Record<string, Record<string, string | boolean | undefined>>>,
+  options: Partial<Record<ProviderKind, Record<string, string | boolean | undefined>>>,
 ): ProviderOptionSelectionsByProvider {
   return selectionsByProvider(options);
 }
@@ -983,14 +974,9 @@ describe("composerDraftStore modelSelection", () => {
       }),
     );
 
-    store.setProviderModelOptions(
-      threadRef,
-      CLAUDE_AGENT_DRIVER,
-      toSelections({ thinking: false }),
-      {
-        persistSticky: true,
-      },
-    );
+    store.setProviderModelOptions(threadRef, "claudeAgent", toSelections({ thinking: false }), {
+      persistSticky: true,
+    });
 
     expect(
       draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
@@ -1018,7 +1004,7 @@ describe("composerDraftStore modelSelection", () => {
       }),
     );
 
-    store.setProviderModelOptions(threadRef, CLAUDE_AGENT_DRIVER, toSelections({ thinking: true }));
+    store.setProviderModelOptions(threadRef, "claudeAgent", toSelections({ thinking: true }));
 
     expect(
       draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
@@ -1037,7 +1023,7 @@ describe("composerDraftStore modelSelection", () => {
 
     store.setProviderModelOptions(
       threadRef,
-      CODEX_DRIVER,
+      "codex",
       toSelections({ reasoningEffort: "high", fastMode: false }),
     );
 
@@ -1063,11 +1049,11 @@ describe("composerDraftStore modelSelection", () => {
       }),
     );
 
-    store.setProviderModelOptions(threadRef, "cursor", {
-      reasoning: "medium",
-      fastMode: false,
-      thinking: true,
-    });
+    store.setProviderModelOptions(
+      threadRef,
+      "cursor",
+      toSelections({ reasoning: "medium", fastMode: false, thinking: true }),
+    );
 
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider.cursor).toEqual(
       modelSelection("cursor", "claude-opus-4-6", {
@@ -1086,20 +1072,20 @@ describe("composerDraftStore modelSelection", () => {
     store.setProviderModelOptions(
       threadRef,
       "gemini",
-      {
-        thinkingLevel: "LOW",
-      },
+      toSelections({
+        thinking: "LOW",
+      }),
       { persistSticky: true },
     );
 
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider.gemini).toEqual(
       modelSelection("gemini", "gemini-3.1-pro-preview", {
-        thinkingLevel: "LOW",
+        thinking: "LOW",
       }),
     );
     expect(useComposerDraftStore.getState().stickyModelSelectionByProvider.gemini).toEqual(
       modelSelection("gemini", "gemini-3.1-pro-preview", {
-        thinkingLevel: "LOW",
+        thinking: "LOW",
       }),
     );
   });
@@ -1107,17 +1093,10 @@ describe("composerDraftStore modelSelection", () => {
   it("preserves the selected Cursor model when only traits change", () => {
     const store = useComposerDraftStore.getState();
 
-    store.setProviderModelOptions(
-      threadRef,
-      "cursor",
-      {
-        reasoning: "high",
-      },
-      {
-        model: "gpt-5.4",
-        persistSticky: true,
-      },
-    );
+    store.setProviderModelOptions(threadRef, "cursor", toSelections({ reasoning: "high" }), {
+      model: "gpt-5.4",
+      persistSticky: true,
+    });
 
     expect(draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider.cursor).toEqual(
       modelSelection("cursor", "gpt-5.4", {
@@ -1142,11 +1121,7 @@ describe("composerDraftStore modelSelection", () => {
       modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", { effort: "max" }),
     );
 
-    store.setProviderModelOptions(
-      threadRef,
-      CLAUDE_AGENT_DRIVER,
-      toSelections({ thinking: false }),
-    );
+    store.setProviderModelOptions(threadRef, "claudeAgent", toSelections({ thinking: false }));
 
     expect(
       draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
@@ -1176,16 +1151,12 @@ describe("composerDraftStore modelSelection", () => {
     store.setModelOptions(threadRef, providerModelOptions({ codex: { reasoningEffort: "xhigh" } }));
 
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
-    expect(draft?.modelSelectionByProvider[CODEX_INSTANCE]?.options).toEqual(
-      createModelSelection(CODEX_INSTANCE, "gpt-5.4", toSelections({ reasoningEffort: "xhigh" }))
-        .options,
+    expect(draft?.modelSelectionByProvider.codex?.options).toEqual(
+      createModelSelection("codex", "gpt-5.4", toSelections({ reasoningEffort: "xhigh" })).options,
     );
-    expect(draft?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE]?.options).toEqual(
-      createModelSelection(
-        CLAUDE_AGENT_INSTANCE,
-        "claude-opus-4-6",
-        toSelections({ effort: "max" }),
-      ).options,
+    expect(draft?.modelSelectionByProvider.claudeAgent?.options).toEqual(
+      createModelSelection("claudeAgent", "claude-opus-4-6", toSelections({ effort: "max" }))
+        .options,
     );
   });
 
@@ -1209,6 +1180,9 @@ describe("composerDraftStore modelSelection", () => {
     expect(draft?.modelSelectionByProvider[CODEX_INSTANCE]?.options).toEqual(
       createModelSelection(CODEX_INSTANCE, "gpt-5.4", toSelections({ fastMode: true })).options,
     );
+    expect(draft?.modelSelectionByProvider.codex?.options).toEqual(
+      createModelSelection("codex", "gpt-5.4", toSelections({ fastMode: true })).options,
+    );
     expect(draft?.activeProvider).toBe("claudeAgent");
   });
 
@@ -1217,7 +1191,7 @@ describe("composerDraftStore modelSelection", () => {
 
     store.setModelSelection(threadRef, modelSelection(CODEX_DRIVER, "gpt-5.4"));
 
-    store.setProviderModelOptions(threadRef, CODEX_DRIVER, toSelections({ fastMode: true }), {
+    store.setProviderModelOptions(threadRef, "codex", toSelections({ fastMode: true }), {
       persistSticky: true,
     });
 
@@ -1239,14 +1213,9 @@ describe("composerDraftStore modelSelection", () => {
       modelSelection(CLAUDE_AGENT_DRIVER, "claude-opus-4-6", { effort: "max" }),
     );
 
-    store.setProviderModelOptions(
-      threadRef,
-      CLAUDE_AGENT_DRIVER,
-      toSelections({ thinking: false }),
-      {
-        persistSticky: false,
-      },
-    );
+    store.setProviderModelOptions(threadRef, "claudeAgent", toSelections({ thinking: false }), {
+      persistSticky: false,
+    });
 
     expect(
       draftFor(threadId, TEST_ENVIRONMENT_ID)?.modelSelectionByProvider[CLAUDE_AGENT_INSTANCE],
@@ -1366,7 +1335,7 @@ describe("composerDraftStore provider-scoped option updates", () => {
         reasoningEffort: "medium",
       }),
     );
-    store.setProviderModelOptions(threadRef, CLAUDE_AGENT_DRIVER, toSelections({ effort: "max" }));
+    store.setProviderModelOptions(threadRef, "claudeAgent", toSelections({ effort: "max" }));
     const draft = draftFor(threadId, TEST_ENVIRONMENT_ID);
     expect(draft?.modelSelectionByProvider[CODEX_INSTANCE]).toEqual(
       modelSelection(CODEX_DRIVER, "gpt-5.3-codex", { reasoningEffort: "medium" }),
@@ -1377,6 +1346,10 @@ describe("composerDraftStore provider-scoped option updates", () => {
         "claude-opus-4-6",
         toSelections({ effort: "max" }),
       ).options,
+    );
+    expect(draft?.modelSelectionByProvider.claudeAgent?.options).toEqual(
+      createModelSelection("claudeAgent", "claude-opus-4-6", toSelections({ effort: "max" }))
+        .options,
     );
     expect(draft?.activeProvider).toBe("codex");
   });

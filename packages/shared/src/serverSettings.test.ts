@@ -61,14 +61,10 @@ describe("serverSettings helpers", () => {
   it("replaces text generation selection when provider/model are provided", () => {
     const current = {
       ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(
-        ProviderInstanceId.make("codex"),
-        "gpt-5.4-mini",
-        [
-          { id: "reasoningEffort", value: "high" },
-          { id: "fastMode", value: true },
-        ],
-      ),
+      textGenerationModelSelection: createModelSelection("codex", "gpt-5.4-mini", [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
+      ]),
     };
 
     expect(
@@ -87,14 +83,10 @@ describe("serverSettings helpers", () => {
   it("still deep merges text generation selection when only options are provided", () => {
     const current = {
       ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(
-        ProviderInstanceId.make("codex"),
-        "gpt-5.4-mini",
-        [
-          { id: "reasoningEffort", value: "high" },
-          { id: "fastMode", value: true },
-        ],
-      ),
+      textGenerationModelSelection: createModelSelection("codex", "gpt-5.4-mini", [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
+      ]),
     };
 
     expect(
@@ -102,9 +94,9 @@ describe("serverSettings helpers", () => {
         textGenerationModelSelection: {
           options: [{ id: "fastMode", value: false }],
         },
-      }).textGenerationModelSelection,
+      }).providerInstances[codexId],
     ).toEqual({
-      instanceId: "codex",
+      provider: "codex",
       model: "gpt-5.4-mini",
       options: [
         { id: "reasoningEffort", value: "high" },
@@ -116,26 +108,24 @@ describe("serverSettings helpers", () => {
   it("replaces text generation selection across providers without leaking stale options", () => {
     const current = {
       ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: createModelSelection(
-        ProviderInstanceId.make("codex"),
-        "gpt-5.4-mini",
-        [
-          { id: "reasoningEffort", value: "high" },
-          { id: "fastMode", value: true },
-        ],
-      ),
+      textGenerationModelSelection: createModelSelection("codex", "gpt-5.4-mini", [
+        { id: "reasoningEffort", value: "high" },
+        { id: "fastMode", value: true },
+      ]),
     };
 
     expect(
       applyServerSettingsPatch(current, {
         textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("opencode"),
-          model: "openai/gpt-5",
+          provider: "gemini",
+          model: "gemini-2.5-flash",
+          options: [{ id: "thinking", value: "0" }],
         },
       }).textGenerationModelSelection,
     ).toEqual({
-      instanceId: "opencode",
-      model: "openai/gpt-5",
+      provider: "gemini",
+      model: "gemini-2.5-flash",
+      options: [{ id: "thinking", value: "0" }],
     });
   });
 
@@ -143,7 +133,7 @@ describe("serverSettings helpers", () => {
     expect(
       applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
         textGenerationModelSelection: {
-          instanceId: ProviderInstanceId.make("opencode"),
+          provider: "opencode",
           model: "openai/gpt-5",
           options: [
             { id: "variant", value: "prod" },
@@ -152,78 +142,12 @@ describe("serverSettings helpers", () => {
         },
       }).textGenerationModelSelection,
     ).toEqual({
-      instanceId: "opencode",
+      provider: "opencode",
       model: "openai/gpt-5",
       options: [
         { id: "variant", value: "prod" },
         { id: "agent", value: "build" },
       ],
-    });
-  });
-
-  it("replaces providerInstances maps so omitted instance fields are cleared", () => {
-    const codexId = ProviderInstanceId.make("codex");
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      providerInstances: {
-        [codexId]: {
-          driver: ProviderDriverKind.make("codex"),
-          displayName: "Codex Work",
-          accentColor: "#7c3aed",
-          enabled: true,
-          config: { homePath: "~/.codex" },
-        },
-      },
-    };
-
-    expect(
-      applyServerSettingsPatch(current, {
-        providerInstances: {
-          [codexId]: {
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Codex Work",
-            enabled: true,
-            config: { homePath: "~/.codex" },
-          },
-        },
-      }).providerInstances[codexId],
-    ).toEqual({
-      driver: ProviderDriverKind.make("codex"),
-      displayName: "Codex Work",
-      enabled: true,
-      config: { homePath: "~/.codex" },
-    });
-  });
-
-  it("replaces text generation selection across providers without leaking stale options", () => {
-    const current = {
-      ...DEFAULT_SERVER_SETTINGS,
-      textGenerationModelSelection: {
-        provider: "codex" as const,
-        model: "gpt-5.4-mini",
-        options: {
-          reasoningEffort: "high" as const,
-          fastMode: true,
-        },
-      },
-    };
-
-    expect(
-      applyServerSettingsPatch(current, {
-        textGenerationModelSelection: {
-          provider: "gemini",
-          model: "gemini-2.5-flash",
-          options: {
-            thinkingBudget: 0,
-          },
-        },
-      }).textGenerationModelSelection,
-    ).toEqual({
-      provider: "gemini",
-      model: "gemini-2.5-flash",
-      options: {
-        thinkingBudget: 0,
-      },
     });
   });
 });

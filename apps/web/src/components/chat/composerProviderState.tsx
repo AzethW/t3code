@@ -1,5 +1,5 @@
 import {
-  type ProviderDriverKind,
+  type ProviderKind,
   type ProviderOptionSelection,
   type ScopedThreadRef,
   type ServerProviderModel,
@@ -17,7 +17,7 @@ import { getProviderModelCapabilities } from "../../providerModels";
 import { shouldRenderTraitsControls, TraitsMenuContent, TraitsPicker } from "./TraitsPicker";
 
 export type ComposerProviderStateInput = {
-  provider: ProviderDriverKind;
+  provider: ProviderKind;
   model: string;
   models: ReadonlyArray<ServerProviderModel>;
   prompt: string;
@@ -25,7 +25,7 @@ export type ComposerProviderStateInput = {
 };
 
 export type ComposerProviderState = {
-  provider: ProviderDriverKind;
+  provider: ProviderKind;
   promptEffort: string | null;
   modelOptionsForDispatch: ReadonlyArray<ProviderOptionSelection> | undefined;
   composerFrameClassName?: string;
@@ -34,7 +34,7 @@ export type ComposerProviderState = {
 };
 
 type TraitsRenderInput = {
-  provider: ProviderDriverKind;
+  provider: ProviderKind;
   threadRef?: ScopedThreadRef;
   draftId?: DraftId;
   model: string;

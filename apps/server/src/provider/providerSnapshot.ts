@@ -47,8 +47,6 @@ export interface ServerProviderPresentation {
   readonly showInteractionModeToggle?: boolean;
 }
 
-export type ServerProviderDraft = Omit<ServerProvider, "instanceId" | "driver">;
-
 export function nonEmptyTrimmed(value: string | undefined): string | undefined {
   if (!value) return undefined;
   const trimmed = value.trim();
@@ -195,7 +193,7 @@ export function buildBooleanOptionDescriptor(input: {
 }
 
 export function buildServerProvider(input: {
-  driver?: ProviderDriverKind;
+  provider: ServerProvider["provider"];
   presentation: ServerProviderPresentation;
   enabled: boolean;
   checkedAt: string;
@@ -212,6 +210,7 @@ export function buildServerProvider(input: {
       })
     : undefined;
   return {
+    provider: input.provider,
     displayName: input.presentation.displayName,
     ...(input.presentation.badgeLabel ? { badgeLabel: input.presentation.badgeLabel } : {}),
     ...(typeof input.presentation.showInteractionModeToggle === "boolean"

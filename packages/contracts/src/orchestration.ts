@@ -1,11 +1,5 @@
 import { Effect, Option, Schema, SchemaIssue, Struct } from "effect";
-import {
-  ClaudeModelOptions,
-  CodexModelOptions,
-  CursorModelOptions,
-  GeminiModelOptions,
-  OpenCodeModelOptions,
-} from "./model.ts";
+import { ProviderOptionSelections } from "./model.ts";
 import { RepositoryIdentity } from "./environment.ts";
 import {
   ApprovalRequestId,
@@ -76,33 +70,28 @@ const ModelSelectionWire = Schema.Struct({
   options: Schema.optionalKey(ProviderOptionSelections),
 });
 
-// Source shape for persisted legacy payloads. Fields are typed as
-// `Schema.Unknown` so malformed drafts still make it into the transform and
-// fail validation through the target schema (with proper error messages)
-// rather than at the source-struct layer where the error is less actionable.
-const ModelSelectionSource = Schema.Struct({
-  provider: Schema.optional(Schema.Unknown),
-  instanceId: Schema.optional(Schema.Unknown),
-  model: Schema.Unknown,
-  options: Schema.optional(Schema.Unknown),
+export const ClaudeModelSelection = Schema.Struct({
+  provider: Schema.Literal("claudeAgent"),
+  model: TrimmedNonEmptyString,
+  options: Schema.optionalKey(ProviderOptionSelections),
 });
 
 export const CursorModelSelection = Schema.Struct({
   provider: Schema.Literal("cursor"),
   model: TrimmedNonEmptyString,
-  options: Schema.optionalKey(CursorModelOptions),
+  options: Schema.optionalKey(ProviderOptionSelections),
 });
 export type CursorModelSelection = typeof CursorModelSelection.Type;
 export const GeminiModelSelection = Schema.Struct({
   provider: Schema.Literal("gemini"),
   model: TrimmedNonEmptyString,
-  options: Schema.optionalKey(GeminiModelOptions),
+  options: Schema.optionalKey(ProviderOptionSelections),
 });
 export type GeminiModelSelection = typeof GeminiModelSelection.Type;
 export const OpenCodeModelSelection = Schema.Struct({
   provider: Schema.Literal("opencode"),
   model: TrimmedNonEmptyString,
-  options: Schema.optionalKey(OpenCodeModelOptions),
+  options: Schema.optionalKey(ProviderOptionSelections),
 });
 export type OpenCodeModelSelection = typeof OpenCodeModelSelection.Type;
 

@@ -4045,14 +4045,10 @@ describe("ChatView timeline estimator parity (full app)", () => {
   it("snapshots sticky codex settings into a new draft thread", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {
-        [ProviderInstanceId.make("codex")]: createModelSelection(
-          ProviderInstanceId.make("codex"),
-          "gpt-5.3-codex",
-          [
-            { id: "reasoningEffort", value: "medium" },
-            { id: "fastMode", value: true },
-          ],
-        ),
+        codex: createModelSelection("codex", "gpt-5.3-codex", [
+          { id: "reasoningEffort", value: "medium" },
+          { id: "fastMode", value: true },
+        ]),
       },
       stickyActiveProvider: ProviderInstanceId.make("codex"),
     });
@@ -4100,14 +4096,10 @@ describe("ChatView timeline estimator parity (full app)", () => {
   it("hydrates the provider alongside a sticky claude model", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {
-        [ProviderInstanceId.make("claudeAgent")]: createModelSelection(
-          ProviderInstanceId.make("claudeAgent"),
-          "claude-opus-4-6",
-          [
-            { id: "effort", value: "max" },
-            { id: "fastMode", value: true },
-          ],
-        ),
+        claudeAgent: createModelSelection("claudeAgent", "claude-opus-4-6", [
+          { id: "effort", value: "max" },
+          { id: "fastMode", value: true },
+        ]),
       },
       stickyActiveProvider: ProviderInstanceId.make("claudeAgent"),
     });
@@ -4135,14 +4127,10 @@ describe("ChatView timeline estimator parity (full app)", () => {
 
       expect(composerDraftFor(newDraftId)).toMatchObject({
         modelSelectionByProvider: {
-          claudeAgent: createModelSelection(
-            ProviderInstanceId.make("claudeAgent"),
-            "claude-opus-4-6",
-            [
-              { id: "effort", value: "max" },
-              { id: "fastMode", value: true },
-            ],
-          ),
+          claudeAgent: createModelSelection("claudeAgent", "claude-opus-4-6", [
+            { id: "effort", value: "max" },
+            { id: "fastMode", value: true },
+          ]),
         },
         activeProvider: "claudeAgent",
       });
@@ -4182,14 +4170,10 @@ describe("ChatView timeline estimator parity (full app)", () => {
   it("prefers draft state over sticky composer settings and defaults", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {
-        [ProviderInstanceId.make("codex")]: createModelSelection(
-          ProviderInstanceId.make("codex"),
-          "gpt-5.3-codex",
-          [
-            { id: "reasoningEffort", value: "medium" },
-            { id: "fastMode", value: true },
-          ],
-        ),
+        codex: createModelSelection("codex", "gpt-5.3-codex", [
+          { id: "reasoningEffort", value: "medium" },
+          { id: "fastMode", value: true },
+        ]),
       },
       stickyActiveProvider: ProviderInstanceId.make("codex"),
     });
@@ -4231,7 +4215,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
 
       useComposerDraftStore.getState().setModelSelection(
         draftId,
-        createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+        createModelSelection("codex", "gpt-5.4", [
           { id: "reasoningEffort", value: "low" },
           { id: "fastMode", value: true },
         ]),
@@ -4246,7 +4230,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
       );
       expect(composerDraftFor(draftId)).toMatchObject({
         modelSelectionByProvider: {
-          codex: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+          codex: createModelSelection("codex", "gpt-5.4", [
             { id: "reasoningEffort", value: "low" },
             { id: "fastMode", value: true },
           ]),
@@ -6067,37 +6051,31 @@ describe("ChatView timeline estimator parity (full app)", () => {
                   slug: "gpt-5.1-codex-max",
                   name: "GPT-5.1 Codex Max",
                   isCustom: false,
-                  capabilities: {
-                    supportsFastMode: true,
-                    supportsThinkingToggle: false,
-                    reasoningEffortLevels: [],
-                    promptInjectedEffortLevels: [],
-                    contextWindowOptions: [],
-                  },
+                  capabilities: createModelCapabilities({
+                    optionDescriptors: [
+                      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+                    ],
+                  }),
                 },
                 {
                   slug: "gpt-5.3-codex",
                   name: "GPT-5.3 Codex",
                   isCustom: false,
-                  capabilities: {
-                    supportsFastMode: true,
-                    supportsThinkingToggle: false,
-                    reasoningEffortLevels: [],
-                    promptInjectedEffortLevels: [],
-                    contextWindowOptions: [],
-                  },
+                  capabilities: createModelCapabilities({
+                    optionDescriptors: [
+                      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+                    ],
+                  }),
                 },
                 {
                   slug: "gpt-5.4",
                   name: "GPT-5.4",
                   isCustom: false,
-                  capabilities: {
-                    supportsFastMode: true,
-                    supportsThinkingToggle: false,
-                    reasoningEffortLevels: [],
-                    promptInjectedEffortLevels: [],
-                    contextWindowOptions: [],
-                  },
+                  capabilities: createModelCapabilities({
+                    optionDescriptors: [
+                      { id: "fastMode", label: "Fast Mode", type: "boolean" as const },
+                    ],
+                  }),
                 },
               ],
             },

@@ -16,7 +16,6 @@ import { HttpClient, HttpClientResponse } from "effect/unstable/http";
 import { ChildProcessSpawner } from "effect/unstable/process";
 import { deepMerge } from "@t3tools/shared/Struct";
 import { createModelCapabilities } from "@t3tools/shared/model";
-import { applyServerSettingsPatch } from "@t3tools/shared/serverSettings";
 
 import { checkCodexProviderStatus, type CodexAppServerProviderSnapshot } from "./CodexProvider.ts";
 import { checkClaudeProviderStatus, parseClaudeAuthStatusFromOutput } from "./ClaudeProvider.ts";
@@ -50,13 +49,6 @@ process.env.T3CODE_CURSOR_ENABLED = "1";
 
 const encoder = new TextEncoder();
 
-const TestHttpClientLive = Layer.succeed(
-  HttpClient.HttpClient,
-  HttpClient.make((request) =>
-    Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({ version: "0.0.0" }))),
-  ),
-);
-
 function selectDescriptor(
   id: string,
   label: string,
@@ -80,27 +72,6 @@ function booleanDescriptor(id: string, label: string) {
     type: "boolean" as const,
   };
 }
-
-type TestClaudeCapabilities = {
-  readonly email: string | undefined;
-  readonly subscriptionType: string | undefined;
-  readonly tokenSource: string | undefined;
-  readonly slashCommands: ReadonlyArray<ServerProviderSlashCommand>;
-};
-
-function claudeCapabilities(overrides: Partial<TestClaudeCapabilities> = {}) {
-  return () =>
-    Effect.succeed({
-      email: undefined,
-      subscriptionType: undefined,
-      tokenSource: undefined,
-      slashCommands: [],
-      ...overrides,
-    });
-}
-
-const noClaudeCapabilities = () =>
-  Effect.sync(() => undefined as TestClaudeCapabilities | undefined);
 
 function mockHandle(result: { stdout: string; stderr: string; code: number }) {
   return ChildProcessSpawner.makeHandle({
@@ -195,16 +166,15 @@ function failingSpawnerLayer(description: string) {
   );
 }
 
-const codexModelCapabilities = {
-  reasoningEffortLevels: [
-    { value: "high", label: "High", isDefault: true },
-    { value: "low", label: "Low" },
+const codexModelCapabilities = createModelCapabilities({
+  optionDescriptors: [
+    selectDescriptor("reasoningEffort", "Reasoning", [
+      { id: "high", label: "High", isDefault: true },
+      { id: "low", label: "Low" },
+    ]),
+    booleanDescriptor("fastMode", "Fast Mode"),
   ],
-  supportsFastMode: true,
-  supportsThinkingToggle: false,
-  contextWindowOptions: [],
-  promptInjectedEffortLevels: [],
-} satisfies NonNullable<ServerProvider["models"][number]["capabilities"]>;
+}) satisfies NonNullable<ServerProvider["models"][number]["capabilities"]>;
 
 function makeCodexProbeSnapshot(
   input: Partial<CodexAppServerProviderSnapshot> = {},
@@ -440,13 +410,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
               slug: "claude-opus-4-6",
               name: "Opus 4.6",
               isCustom: false,
-              capabilities: {
-                reasoningEffortLevels: [{ value: "high", label: "High", isDefault: true }],
-                supportsFastMode: true,
-                supportsThinkingToggle: true,
-                contextWindowOptions: [],
-                promptInjectedEffortLevels: [],
-              },
+              capabilities: createModelCapabilities({
+                optionDescriptors: [
+                  selectDescriptor("reasoning", "Reasoning", [
+                    { id: "high", label: "High", isDefault: true },
+                  ]),
+                  booleanDescriptor("fastMode", "Fast Mode"),
+                  booleanDescriptor("thinking", "Thinking"),
+                ],
+              }),
             },
           ],
           slashCommands: [],
@@ -477,13 +449,15 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
               slug: "claude-opus-4-6",
               name: "Opus 4.6",
               isCustom: false,
-              capabilities: {
-                reasoningEffortLevels: [{ value: "high", label: "High", isDefault: true }],
-                supportsFastMode: true,
-                supportsThinkingToggle: true,
-                contextWindowOptions: [],
-                promptInjectedEffortLevels: [],
-              },
+              capabilities: createModelCapabilities({
+                optionDescriptors: [
+                  selectDescriptor("reasoning", "Reasoning", [
+                    { id: "high", label: "High", isDefault: true },
+                  ]),
+                  booleanDescriptor("fastMode", "Fast Mode"),
+                  booleanDescriptor("thinking", "Thinking"),
+                ],
+              }),
             },
           ],
           slashCommands: [],
@@ -497,13 +471,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, ServerSettingsService.layerTest()))(
               slug: "claude-opus-4-6",
               name: "Opus 4.6",
               isCustom: false,
-              capabilities: {
-                reasoningEffortLevels: [],
-                supportsFastMode: false,
-                supportsThinkingToggle: false,
-                contextWindowOptions: [],
-                promptInjectedEffortLevels: [],
-              },
+              capabilities: createModelCapabilities({
+                optionDescriptors: [],
+              }),
             },
           ],
         } satisfies ServerProvider;

@@ -2,18 +2,13 @@ import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
   MODEL_SLUG_ALIASES_BY_PROVIDER,
-  type ClaudeAgentEffort,
-  type ClaudeModelOptions,
-  type CodexModelOptions,
-  type CursorModelOptions,
   type GeminiThinkingBudget,
   type GeminiThinkingLevel,
-  type GeminiModelOptions,
   type ModelCapabilities,
   type ModelSelection,
-  type OpenCodeModelOptions,
   type ProviderKind,
-  type ProviderModelOptions,
+  type ProviderOptionDescriptor,
+  type ProviderOptionSelection,
 } from "@t3tools/contracts";
 
 const DEFAULT_PROVIDER_DRIVER_KIND = ProviderDriverKind.make("codex");
@@ -23,8 +18,14 @@ export interface SelectableModelOption {
   name: string;
 }
 
+export interface GeminiModelOptions {
+  readonly thinkingLevel?: GeminiThinkingLevel;
+  readonly thinkingBudget?: GeminiThinkingBudget;
+}
+
 export type GeminiThinkingConfigKind = "budget" | "level";
 
+const GEMINI_THINKING_OPTION_ID = "thinking";
 const GEMINI_3_MODEL_PATTERN = /^(?:auto-)?gemini-3(?:[.-]|$)/i;
 const GEMINI_2_5_MODEL_PATTERN = /^(?:auto-)?gemini-2\.5(?:[.-]|$)/i;
 const GEMINI_THINKING_LEVEL_SET = new Set<GeminiThinkingLevel>(["LOW", "HIGH"]);
@@ -34,37 +35,35 @@ const GEMINI_THINKING_BUDGET_MAP = new Map<string, GeminiThinkingBudget>([
   ["512", 512],
 ]);
 
-export const EMPTY_MODEL_CAPABILITIES: ModelCapabilities = {
-  reasoningEffortLevels: [],
-  supportsFastMode: false,
-  supportsThinkingToggle: false,
-  contextWindowOptions: [],
-  promptInjectedEffortLevels: [],
-};
+function cloneDescriptor(descriptor: ProviderOptionDescriptor): ProviderOptionDescriptor {
+  return descriptor.type === "select"
+    ? {
+        ...descriptor,
+        options: [...descriptor.options],
+        ...(descriptor.promptInjectedValues
+          ? { promptInjectedValues: [...descriptor.promptInjectedValues] }
+          : {}),
+      }
+    : { ...descriptor };
+}
 
-export const DEFAULT_GEMINI_MODEL_CAPABILITIES: ModelCapabilities = EMPTY_MODEL_CAPABILITIES;
+function cloneSelection(selection: ProviderOptionSelection): ProviderOptionSelection {
+  return { ...selection };
+}
 
-export const GEMINI_3_MODEL_CAPABILITIES: ModelCapabilities = {
-  reasoningEffortLevels: [
-    { value: "HIGH", label: "High", isDefault: true },
-    { value: "LOW", label: "Low" },
-  ],
-  supportsFastMode: false,
-  supportsThinkingToggle: false,
-  contextWindowOptions: [],
-  promptInjectedEffortLevels: [],
-};
+function cloneSelections(
+  selections: ReadonlyArray<ProviderOptionSelection>,
+): Array<ProviderOptionSelection> {
+  return selections.map(cloneSelection);
+}
 
-export const GEMINI_2_5_MODEL_CAPABILITIES: ModelCapabilities = {
-  reasoningEffortLevels: [
-    { value: "-1", label: "Dynamic", isDefault: true },
-    { value: "512", label: "512 Tokens" },
-  ],
-  supportsFastMode: false,
-  supportsThinkingToggle: false,
-  contextWindowOptions: [],
-  promptInjectedEffortLevels: [],
-};
+export function createModelCapabilities(input: {
+  optionDescriptors: ReadonlyArray<ProviderOptionDescriptor>;
+}): ModelCapabilities {
+  return {
+    optionDescriptors: input.optionDescriptors.map(cloneDescriptor),
+  };
+}
 
 function isGeminiThinkingLevel(value: string): value is GeminiThinkingLevel {
   return GEMINI_THINKING_LEVEL_SET.has(value as GeminiThinkingLevel);
@@ -81,6 +80,68 @@ function sanitizeGeminiAliasSegment(value: string): string {
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
   return sanitized || "model";
+}
+
+function readGeminiLegacySelectionValue(
+  modelOptions: GeminiModelOptions | null | undefined,
+): string | null {
+  const candidates = [
+    trimOrNull(modelOptions?.thinkingLevel),
+    modelOptions?.thinkingBudget !== undefined ? String(modelOptions.thinkingBudget) : null,
+  ];
+  return candidates.find((candidate): candidate is string => candidate !== null) ?? null;
+}
+
+function readGeminiThinkingCandidates(
+  input: ReadonlyArray<ProviderOptionSelection> | GeminiModelOptions | null | undefined,
+): ReadonlyArray<string | null> {
+  if (Array.isArray(input)) {
+    return [trimOrNull(getProviderOptionStringSelectionValue(input, GEMINI_THINKING_OPTION_ID))];
+  }
+  return [readGeminiLegacySelectionValue(input as GeminiModelOptions | null | undefined)];
+}
+
+export const EMPTY_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
+  optionDescriptors: [],
+});
+
+export const DEFAULT_GEMINI_MODEL_CAPABILITIES: ModelCapabilities = EMPTY_MODEL_CAPABILITIES;
+
+export const GEMINI_3_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
+  optionDescriptors: [
+    {
+      id: GEMINI_THINKING_OPTION_ID,
+      label: "Thinking",
+      type: "select",
+      options: [
+        { id: "HIGH", label: "High", isDefault: true },
+        { id: "LOW", label: "Low" },
+      ],
+      currentValue: "HIGH",
+    },
+  ],
+});
+
+export const GEMINI_2_5_MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
+  optionDescriptors: [
+    {
+      id: GEMINI_THINKING_OPTION_ID,
+      label: "Thinking",
+      type: "select",
+      options: [
+        { id: "-1", label: "Dynamic", isDefault: true },
+        { id: "512", label: "512 Tokens" },
+      ],
+      currentValue: "-1",
+    },
+  ],
+});
+
+export function hasEffortLevel(caps: ModelCapabilities, value: string): boolean {
+  return (caps.optionDescriptors ?? []).some(
+    (descriptor) =>
+      descriptor.type === "select" && descriptor.options.some((option) => option.id === value),
+  );
 }
 
 export function getGeminiThinkingConfigKind(
@@ -103,14 +164,10 @@ export function geminiCapabilitiesForModel(
   modelId: string | null | undefined,
   fallbackCapabilities: ModelCapabilities = DEFAULT_GEMINI_MODEL_CAPABILITIES,
 ): ModelCapabilities {
-  const trimmed = trimOrNull(modelId)?.toLowerCase();
   switch (getGeminiThinkingConfigKind(modelId)) {
     case "level":
       return GEMINI_3_MODEL_CAPABILITIES;
     case "budget":
-      if (!trimmed) {
-        return fallbackCapabilities;
-      }
       return GEMINI_2_5_MODEL_CAPABILITIES;
     default:
       return fallbackCapabilities;
@@ -119,13 +176,9 @@ export function geminiCapabilitiesForModel(
 
 export function getGeminiThinkingSelectionValue(
   caps: ModelCapabilities,
-  modelOptions: GeminiModelOptions | null | undefined,
+  input: ReadonlyArray<ProviderOptionSelection> | GeminiModelOptions | null | undefined,
 ): string | null {
-  const candidates = [
-    trimOrNull(modelOptions?.thinkingLevel),
-    modelOptions?.thinkingBudget !== undefined ? String(modelOptions.thinkingBudget) : null,
-  ];
-
+  const candidates = readGeminiThinkingCandidates(input);
   return (
     candidates.find(
       (candidate): candidate is string => !!candidate && hasEffortLevel(caps, candidate),
@@ -153,33 +206,18 @@ export function geminiModelOptionsFromEffortValue(
   return undefined;
 }
 
-export function mergeGeminiModelOptions(
-  modelOptions: GeminiModelOptions | null | undefined,
-  patch: GeminiModelOptions,
-): GeminiModelOptions {
-  if (patch.thinkingLevel !== undefined) {
-    const { thinkingBudget: _thinkingBudget, ...rest } = modelOptions ?? {};
-    return { ...rest, ...patch };
-  }
-  if (patch.thinkingBudget !== undefined) {
-    const { thinkingLevel: _thinkingLevel, ...rest } = modelOptions ?? {};
-    return { ...rest, ...patch };
-  }
-
-  return { ...modelOptions, ...patch };
-}
-
 export function getGeminiThinkingModelAlias(
   model: string,
-  modelOptions: GeminiModelOptions | null | undefined,
+  input: string | ReadonlyArray<ProviderOptionSelection> | GeminiModelOptions | null | undefined,
 ): string | null {
   const kind = getGeminiThinkingConfigKind(model);
-  if (!kind || !modelOptions) {
+  if (!kind) {
     return null;
   }
 
   const caps = geminiCapabilitiesForModel(model);
-  const effort = getGeminiThinkingSelectionValue(caps, modelOptions);
+  const effort =
+    typeof input === "string" ? trimOrNull(input) : getGeminiThinkingSelectionValue(caps, input);
   if (!effort || !hasEffortLevel(caps, effort)) {
     return null;
   }
@@ -203,14 +241,9 @@ export function getGeminiThinkingModelAlias(
 
 export function resolveGeminiApiModelId(
   model: string,
-  modelOptions: GeminiModelOptions | null | undefined,
+  input: ReadonlyArray<ProviderOptionSelection> | GeminiModelOptions | null | undefined,
 ): string {
-  return getGeminiThinkingModelAlias(model, modelOptions) ?? model;
-}
-
-/** Check whether a capabilities object includes a given effort value. */
-export function hasEffortLevel(caps: ModelCapabilities, value: string): boolean {
-  return caps.reasoningEffortLevels.some((l) => l.value === value);
+  return getGeminiThinkingModelAlias(model, input) ?? model;
 }
 
 function getRawSelectionValueById(
@@ -221,15 +254,31 @@ function getRawSelectionValueById(
   return selection?.value;
 }
 
-/**
- * Resolve a raw effort option against capabilities.
- *
- * Returns the explicit supported value when present and not prompt-injected,
- * otherwise the model default. Returns `undefined` when the model exposes no
- * effort levels.
- */
-export function resolveEffort(
-  caps: ModelCapabilities,
+export function getProviderOptionSelectionValue(
+  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  id: string,
+): string | boolean | undefined {
+  return getRawSelectionValueById(selections, id);
+}
+
+export function getProviderOptionStringSelectionValue(
+  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  id: string,
+): string | undefined {
+  const value = getProviderOptionSelectionValue(selections, id);
+  return typeof value === "string" ? value : undefined;
+}
+
+export function getProviderOptionBooleanSelectionValue(
+  selections: ReadonlyArray<ProviderOptionSelection> | null | undefined,
+  id: string,
+): boolean | undefined {
+  const value = getProviderOptionSelectionValue(selections, id);
+  return typeof value === "boolean" ? value : undefined;
+}
+
+function resolveDescriptorChoiceValue(
+  descriptor: Extract<ProviderOptionDescriptor, { type: "select" }>,
   raw: string | null | undefined,
 ): string | undefined {
   const trimmed = trimOrNull(raw);
@@ -251,24 +300,65 @@ export function resolveEffort(
   return descriptor.currentValue ?? descriptor.options.find((option) => option.isDefault)?.id;
 }
 
-/** Check whether a capabilities object includes a given context window value. */
-export function hasContextWindowOption(caps: ModelCapabilities, value: string): boolean {
-  return caps.contextWindowOptions.some((o) => o.value === value);
+function withDescriptorCurrentValue(
+  descriptor: ProviderOptionDescriptor,
+  rawCurrentValue: string | boolean | undefined,
+): ProviderOptionDescriptor {
+  if (descriptor.type === "boolean") {
+    if (typeof rawCurrentValue === "boolean") {
+      return {
+        ...descriptor,
+        currentValue: rawCurrentValue,
+      };
+    }
+    return descriptor;
+  }
+  const currentValue =
+    typeof rawCurrentValue === "string"
+      ? resolveDescriptorChoiceValue(descriptor, rawCurrentValue)
+      : resolveDescriptorChoiceValue(descriptor, descriptor.currentValue);
+  if (!currentValue) {
+    const { currentValue: _unusedCurrentValue, ...rest } = descriptor;
+    return rest;
+  }
+  return {
+    ...descriptor,
+    currentValue,
+  };
 }
 
-function cloneSelection(selection: ProviderOptionSelection): ProviderOptionSelection {
-  return { ...selection };
+export function getProviderOptionDescriptors(input: {
+  caps: ModelCapabilities;
+  selections?: ReadonlyArray<ProviderOptionSelection> | null | undefined;
+}): ReadonlyArray<ProviderOptionDescriptor> {
+  const { caps, selections } = input;
+  const baseDescriptors = (caps.optionDescriptors ?? []).map(cloneDescriptor);
+
+  return baseDescriptors.map((descriptor) =>
+    withDescriptorCurrentValue(
+      descriptor,
+      getRawSelectionValueById(selections, descriptor.id) ?? descriptor.currentValue,
+    ),
+  );
 }
 
-/**
- * Resolve a raw `contextWindow` option against capabilities.
- *
- * Returns the explicit supported value when present, otherwise the model
- * default. Returns `undefined` when the model exposes no context window options.
- */
-export function resolveContextWindow(
-  caps: ModelCapabilities,
-  raw: string | null | undefined,
+export function getProviderOptionCurrentValue(
+  descriptor: ProviderOptionDescriptor | null | undefined,
+): string | boolean | undefined {
+  if (!descriptor) {
+    return undefined;
+  }
+  if (descriptor.type === "boolean") {
+    return descriptor.currentValue;
+  }
+  if (descriptor.currentValue) {
+    return descriptor.currentValue;
+  }
+  return descriptor.options.find((option) => option.isDefault)?.id;
+}
+
+export function getProviderOptionCurrentLabel(
+  descriptor: ProviderOptionDescriptor | null | undefined,
 ): string | undefined {
   if (!descriptor) {
     return undefined;
@@ -295,7 +385,6 @@ export function buildProviderOptionSelectionsFromDescriptors(
   }
 
   const nextSelections: Array<ProviderOptionSelection> = [];
-
   for (const descriptor of descriptors) {
     const value = getProviderOptionCurrentValue(descriptor);
     if (typeof value === "string" || typeof value === "boolean") {
@@ -306,93 +395,38 @@ export function buildProviderOptionSelectionsFromDescriptors(
   return nextSelections.length > 0 ? nextSelections : undefined;
 }
 
+export function getModelSelectionOptionValue(
+  modelSelection: ModelSelection | null | undefined,
+  id: string,
+): string | boolean | undefined {
+  return getProviderOptionSelectionValue(modelSelection?.options, id);
+}
+
+export function getModelSelectionStringOptionValue(
+  modelSelection: ModelSelection | null | undefined,
+  id: string,
+): string | undefined {
+  return getProviderOptionStringSelectionValue(modelSelection?.options, id);
+}
+
+export function getModelSelectionBooleanOptionValue(
+  modelSelection: ModelSelection | null | undefined,
+  id: string,
+): boolean | undefined {
+  return getProviderOptionBooleanSelectionValue(modelSelection?.options, id);
+}
+
 export function getModelSelectionOptionDescriptors(
   modelSelection: ModelSelection | null | undefined,
   caps?: ModelCapabilities | null | undefined,
 ): ReadonlyArray<ProviderOptionDescriptor> {
-  if (!modelSelection) {
-    return [];
-  }
-  if (!caps) {
+  if (!modelSelection || !caps) {
     return [];
   }
   return getProviderOptionDescriptors({
     caps,
     selections: modelSelection.options,
   });
-}
-
-export function normalizeCursorModelOptionsWithCapabilities(
-  caps: ModelCapabilities,
-  modelOptions: CursorModelOptions | null | undefined,
-): CursorModelOptions | undefined {
-  const reasoning = resolveEffort(caps, modelOptions?.reasoning);
-  const thinking = caps.supportsThinkingToggle ? modelOptions?.thinking : undefined;
-  const fastMode = caps.supportsFastMode ? modelOptions?.fastMode : undefined;
-  const contextWindow = resolveContextWindow(caps, modelOptions?.contextWindow);
-  const nextOptions: CursorModelOptions = {
-    ...(reasoning ? { reasoning: reasoning as CursorModelOptions["reasoning"] } : {}),
-    ...(fastMode !== undefined ? { fastMode } : {}),
-    ...(thinking !== undefined ? { thinking } : {}),
-    ...(contextWindow !== undefined ? { contextWindow } : {}),
-  };
-  return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
-}
-
-export function normalizeGeminiModelOptionsWithCapabilities(
-  caps: ModelCapabilities,
-  modelOptions: GeminiModelOptions | null | undefined,
-): GeminiModelOptions | undefined {
-  const effort = resolveEffort(caps, getGeminiThinkingSelectionValue(caps, modelOptions));
-  return geminiModelOptionsFromEffortValue(effort);
-}
-
-function resolveLabeledOption(
-  options: ReadonlyArray<{ value: string; isDefault?: boolean | undefined }> | undefined,
-  raw: string | null | undefined,
-): string | undefined {
-  if (!options || options.length === 0) {
-    return raw ?? undefined;
-  }
-  if (raw && options.some((option) => option.value === raw)) {
-    return raw;
-  }
-  return options.find((option) => option.isDefault)?.value ?? options[0]?.value;
-}
-
-export function normalizeOpenCodeModelOptionsWithCapabilities(
-  caps: ModelCapabilities,
-  modelOptions: OpenCodeModelOptions | null | undefined,
-): OpenCodeModelOptions | undefined {
-  const variant = resolveLabeledOption(caps.variantOptions, trimOrNull(modelOptions?.variant));
-  const agent = resolveLabeledOption(caps.agentOptions, trimOrNull(modelOptions?.agent));
-  const nextOptions: OpenCodeModelOptions = {
-    ...(variant ? { variant } : {}),
-    ...(agent ? { agent } : {}),
-  };
-  return Object.keys(nextOptions).length > 0 ? nextOptions : undefined;
-}
-
-export function normalizeProviderModelOptionsWithCapabilities(
-  provider: ProviderKind,
-  caps: ModelCapabilities,
-  modelOptions: ProviderModelOptions[ProviderKind] | null | undefined,
-): ProviderModelOptions[ProviderKind] | undefined {
-  switch (provider) {
-    case "codex":
-      return normalizeCodexModelOptionsWithCapabilities(caps, modelOptions as CodexModelOptions);
-    case "claudeAgent":
-      return normalizeClaudeModelOptionsWithCapabilities(caps, modelOptions as ClaudeModelOptions);
-    case "cursor":
-      return normalizeCursorModelOptionsWithCapabilities(caps, modelOptions as CursorModelOptions);
-    case "gemini":
-      return normalizeGeminiModelOptionsWithCapabilities(caps, modelOptions as GeminiModelOptions);
-    case "opencode":
-      return normalizeOpenCodeModelOptionsWithCapabilities(
-        caps,
-        modelOptions as OpenCodeModelOptions,
-      );
-  }
 }
 
 export function isClaudeUltrathinkPrompt(text: string | null | undefined): boolean {
@@ -454,10 +488,7 @@ export function resolveSelectableModel(
 
 function resolveModelSlug(model: string | null | undefined, provider: ProviderKind): string {
   const normalized = normalizeModelSlug(model, provider);
-  if (!normalized) {
-    return DEFAULT_MODEL_BY_PROVIDER[provider] ?? DEFAULT_MODEL;
-  }
-  return normalized;
+  return normalized ?? DEFAULT_MODEL_BY_PROVIDER[provider];
 }
 
 export function resolveModelSlugForProvider(
@@ -467,9 +498,10 @@ export function resolveModelSlugForProvider(
   return resolveModelSlug(model, provider);
 }
 
-/** Trim a string, returning null for empty/missing values. */
 export function trimOrNull<T extends string>(value: T | null | undefined): T | null {
-  if (typeof value !== "string") return null;
+  if (typeof value !== "string") {
+    return null;
+  }
   const trimmed = value.trim() as T;
   return trimmed || null;
 }
@@ -477,58 +509,43 @@ export function trimOrNull<T extends string>(value: T | null | undefined): T | n
 export function createModelSelection(
   provider: ProviderKind,
   model: string,
-  options?: ProviderModelOptions[ProviderKind] | undefined,
+  options?: ReadonlyArray<ProviderOptionSelection> | null,
 ): ModelSelection {
-  switch (provider) {
-    case "codex":
-      return {
-        provider,
-        model,
-        ...(options ? { options: options as CodexModelOptions } : {}),
-      };
-    case "claudeAgent":
-      return {
-        provider,
-        model,
-        ...(options ? { options: options as ClaudeModelOptions } : {}),
-      };
-    case "cursor":
-      return {
-        provider,
-        model,
-        ...(options ? { options: options as CursorModelOptions } : {}),
-      };
-    case "gemini":
-      return {
-        provider,
-        model,
-        ...(options ? { options: options as GeminiModelOptions } : {}),
-      };
-    case "opencode":
-      return {
-        provider,
-        model,
-        ...(options ? { options: options as OpenCodeModelOptions } : {}),
-      };
+  const selections = options ? cloneSelections(options) : [];
+  return {
+    provider,
+    model,
+    ...(selections.length > 0 ? { options: selections } : {}),
+  } as ModelSelection;
+}
+
+export function resolvePromptInjectedEffort(
+  caps: ModelCapabilities,
+  rawEffort: string | null | undefined,
+): string | null {
+  const trimmed = trimOrNull(rawEffort);
+  if (!trimmed) {
+    return null;
   }
+  const descriptors = getProviderOptionDescriptors({ caps });
+  for (const descriptor of descriptors) {
+    if (descriptor.type === "select" && descriptor.promptInjectedValues?.includes(trimmed)) {
+      return trimmed;
+    }
+  }
+  return null;
 }
 
 export function resolveApiModelId(modelSelection: ModelSelection): string {
   switch (modelSelection.provider) {
-    case "claudeAgent": {
-      switch (modelSelection.options?.contextWindow) {
-        case "1m":
-          return `${modelSelection.model}[1m]`;
-        default:
-          return modelSelection.model;
-      }
-    }
-    case "gemini": {
+    case "claudeAgent":
+      return getModelSelectionStringOptionValue(modelSelection, "contextWindow") === "1m"
+        ? `${modelSelection.model}[1m]`
+        : modelSelection.model;
+    case "gemini":
       return resolveGeminiApiModelId(modelSelection.model, modelSelection.options);
-    }
-    default: {
+    default:
       return modelSelection.model;
-    }
   }
   return null;
 }
