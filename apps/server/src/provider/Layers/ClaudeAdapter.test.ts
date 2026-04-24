@@ -2640,7 +2640,7 @@ describe("ClaudeAdapterLive", () => {
 
       yield* adapter.startSession({
         threadId: RESUME_THREAD_ID,
-        provider: ProviderDriverKind.make("claudeAgent"),
+        provider: "claudeAgent",
         resumeCursor: {
           threadId: RESUME_THREAD_ID,
           resume: durableSessionId,
