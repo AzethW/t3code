@@ -26,9 +26,6 @@ export interface WsProtocolCloseContext {
 }
 
 export interface WsProtocolLifecycleHandlers {
-  readonly getConnectionLabel?: () => string | null;
-  readonly getVersionMismatchHint?: () => string | null;
-  readonly isCloseIntentional?: () => boolean;
   readonly isActive?: () => boolean;
   readonly onAttempt?: (socketUrl: string) => void;
   readonly onOpen?: () => void;
@@ -83,26 +80,9 @@ function resolveWsRpcSocketUrl(rawUrl: string): string {
 
 function resolveConnectionMetadata(handlers?: WsProtocolLifecycleHandlers): WsConnectionMetadata {
   return {
-    connectionLabel: handlers?.getConnectionLabel?.() ?? null,
-    versionMismatchHint: handlers?.getVersionMismatchHint?.() ?? null,
-  };
-}
-
-type ComposedWsProtocolLifecycleHandlers = Required<
-  Pick<WsProtocolLifecycleHandlers, "isActive" | "onAttempt" | "onOpen" | "onError" | "onClose">
->;
-
-function defaultLifecycleHandlers(
-  handlers?: WsProtocolLifecycleHandlers,
-): ComposedWsProtocolLifecycleHandlers {
-  return {
     isActive: () => true,
-    onAttempt: (socketUrl) => {
-      recordWsConnectionAttempt(socketUrl, resolveConnectionMetadata(handlers));
-    },
-    onOpen: () => {
-      recordWsConnectionOpened(resolveConnectionMetadata(handlers));
-    },
+    onAttempt: recordWsConnectionAttempt,
+    onOpen: recordWsConnectionOpened,
     onError: (message) => {
       clearAllTrackedRpcRequests();
       recordWsConnectionErrored(message, resolveConnectionMetadata(handlers));
@@ -119,9 +99,9 @@ function defaultLifecycleHandlers(
 
 function composeLifecycleHandlers(
   handlers?: WsProtocolLifecycleHandlers,
-): ComposedWsProtocolLifecycleHandlers {
-  const defaults = defaultLifecycleHandlers(handlers);
-  const isActive = handlers?.isActive ?? defaults.isActive;
+): Required<WsProtocolLifecycleHandlers> {
+  const defaults = defaultLifecycleHandlers();
+  const isActive = handlers?.isActive ?? (() => true);
 
   return {
     isActive,
@@ -146,12 +126,12 @@ function composeLifecycleHandlers(
       defaults.onError(message);
       handlers?.onError?.(message);
     },
-    onClose: (details, context) => {
+    onClose: (details) => {
       if (!isActive()) {
         return;
       }
-      defaults.onClose(details, context);
-      handlers?.onClose?.(details, context);
+      defaults.onClose(details);
+      handlers?.onClose?.(details);
     },
   };
 }
