@@ -305,7 +305,7 @@ export function WebSocketConnectionCoordinator() {
               },
               description: describeExhaustedToast(),
               timeout: 0,
-              title: "Disconnected from T3 Server",
+              title: buildReconnectTitle(status),
               type: "error",
             })
           : stackedThreadToast({

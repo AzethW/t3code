@@ -23,8 +23,7 @@ import {
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime";
 import { createModelCapabilities, createModelSelection } from "@t3tools/shared/model";
 import { RouterProvider, createMemoryHistory } from "@tanstack/react-router";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
+import { Option } from "effect";
 import { HttpResponse, http, ws } from "msw";
 import { setupWorker } from "msw/browser";
 import { page } from "vitest/browser";
@@ -4045,10 +4044,14 @@ describe("ChatView timeline estimator parity (full app)", () => {
   it("snapshots sticky codex settings into a new draft thread", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {
-        codex: createModelSelection("codex", "gpt-5.3-codex", [
-          { id: "reasoningEffort", value: "medium" },
-          { id: "fastMode", value: true },
-        ]),
+        [ProviderInstanceId.make("codex")]: createModelSelection(
+          ProviderInstanceId.make("codex"),
+          "gpt-5.3-codex",
+          [
+            { id: "reasoningEffort", value: "medium" },
+            { id: "fastMode", value: true },
+          ],
+        ),
       },
       stickyActiveProvider: ProviderInstanceId.make("codex"),
     });
@@ -4096,10 +4099,14 @@ describe("ChatView timeline estimator parity (full app)", () => {
   it("hydrates the provider alongside a sticky claude model", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {
-        claudeAgent: createModelSelection("claudeAgent", "claude-opus-4-6", [
-          { id: "effort", value: "max" },
-          { id: "fastMode", value: true },
-        ]),
+        [ProviderInstanceId.make("claudeAgent")]: createModelSelection(
+          ProviderInstanceId.make("claudeAgent"),
+          "claude-opus-4-6",
+          [
+            { id: "effort", value: "max" },
+            { id: "fastMode", value: true },
+          ],
+        ),
       },
       stickyActiveProvider: ProviderInstanceId.make("claudeAgent"),
     });
@@ -4127,10 +4134,14 @@ describe("ChatView timeline estimator parity (full app)", () => {
 
       expect(composerDraftFor(newDraftId)).toMatchObject({
         modelSelectionByProvider: {
-          claudeAgent: createModelSelection("claudeAgent", "claude-opus-4-6", [
-            { id: "effort", value: "max" },
-            { id: "fastMode", value: true },
-          ]),
+          claudeAgent: createModelSelection(
+            ProviderInstanceId.make("claudeAgent"),
+            "claude-opus-4-6",
+            [
+              { id: "effort", value: "max" },
+              { id: "fastMode", value: true },
+            ],
+          ),
         },
         activeProvider: "claudeAgent",
       });
@@ -4170,10 +4181,14 @@ describe("ChatView timeline estimator parity (full app)", () => {
   it("prefers draft state over sticky composer settings and defaults", async () => {
     useComposerDraftStore.setState({
       stickyModelSelectionByProvider: {
-        codex: createModelSelection("codex", "gpt-5.3-codex", [
-          { id: "reasoningEffort", value: "medium" },
-          { id: "fastMode", value: true },
-        ]),
+        [ProviderInstanceId.make("codex")]: createModelSelection(
+          ProviderInstanceId.make("codex"),
+          "gpt-5.3-codex",
+          [
+            { id: "reasoningEffort", value: "medium" },
+            { id: "fastMode", value: true },
+          ],
+        ),
       },
       stickyActiveProvider: ProviderInstanceId.make("codex"),
     });
@@ -4215,7 +4230,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
 
       useComposerDraftStore.getState().setModelSelection(
         draftId,
-        createModelSelection("codex", "gpt-5.4", [
+        createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
           { id: "reasoningEffort", value: "low" },
           { id: "fastMode", value: true },
         ]),
@@ -4230,7 +4245,7 @@ describe("ChatView timeline estimator parity (full app)", () => {
       );
       expect(composerDraftFor(draftId)).toMatchObject({
         modelSelectionByProvider: {
-          codex: createModelSelection("codex", "gpt-5.4", [
+          codex: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
             { id: "reasoningEffort", value: "low" },
             { id: "fastMode", value: true },
           ]),
@@ -5987,14 +6002,17 @@ describe("ChatView timeline estimator parity (full app)", () => {
         projects: snapshot.projects.map((project) =>
           project.id === PROJECT_ID
             ? Object.assign({}, project, {
-                defaultModelSelection: { provider: "codex", model: "gpt-5.4" },
+                defaultModelSelection: {
+                  instanceId: ProviderInstanceId.make("codex"),
+                  model: "gpt-5.4",
+                },
               })
             : project,
         ),
         threads: snapshot.threads.map((thread) =>
           thread.id === THREAD_ID
             ? Object.assign({}, thread, {
-                modelSelection: { provider: "codex", model: "gpt-5.4" },
+                modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" },
               })
             : thread,
         ),
@@ -6045,7 +6063,6 @@ describe("ChatView timeline estimator parity (full app)", () => {
           providers: [
             {
               ...nextFixture.serverConfig.providers[0]!,
-              provider: "codex",
               models: [
                 {
                   slug: "gpt-5.1-codex-max",

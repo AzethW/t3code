@@ -1,31 +1,30 @@
-import { Effect, Layer, Option, Schema, Stream } from "effect";
+import { Effect, Option, Schema, Stream } from "effect";
 import { ChildProcess, ChildProcessSpawner } from "effect/unstable/process";
 
-import { GeminiModelSelection, TextGenerationError } from "@t3tools/contracts";
+import { type GeminiSettings, type ModelSelection, TextGenerationError } from "@t3tools/contracts";
 import { sanitizeBranchFragment, sanitizeFeatureBranchName } from "@t3tools/shared/git";
-import { resolveApiModelId } from "@t3tools/shared/model";
+import { resolveGeminiApiModelId } from "@t3tools/shared/model";
 
 import {
   cleanupGeminiSystemSettings,
   readGeminiLaunchEnv,
   writeGeminiModelAliasSettings,
-} from "../../provider/geminiCliFiles.ts";
-import { resolveGeminiBinaryPath } from "../../provider/geminiBinaryPath.ts";
-import { ServerSettingsService } from "../../serverSettings.ts";
-import { type TextGenerationShape, TextGeneration } from "../Services/TextGeneration.ts";
+} from "../provider/geminiCliFiles.ts";
+import { resolveGeminiBinaryPath } from "../provider/geminiBinaryPath.ts";
+import { type TextGenerationShape } from "./TextGeneration.ts";
 import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildPrContentPrompt,
   buildThreadTitlePrompt,
-} from "../Prompts.ts";
+} from "./TextGenerationPrompts.ts";
 import {
   extractJsonValueFromText,
   normalizeCliError,
   sanitizeCommitSubject,
   sanitizePrTitle,
   sanitizeThreadTitle,
-} from "../Utils.ts";
+} from "./TextGenerationUtils.ts";
 
 const GEMINI_TIMEOUT_MS = 180_000;
 
@@ -35,9 +34,11 @@ const GeminiOutputEnvelope = Schema.Struct({
   stats: Schema.optional(Schema.Unknown),
 });
 
-const makeGeminiTextGeneration = Effect.gen(function* () {
+export const makeGeminiTextGeneration = Effect.fn("makeGeminiTextGeneration")(function* (
+  geminiSettings: GeminiSettings,
+  environment: NodeJS.ProcessEnv = process.env,
+) {
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const serverSettingsService = yield* Effect.service(ServerSettingsService);
 
   const readStreamAsString = <E>(
     operation: string,
@@ -69,15 +70,10 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
     cwd: string;
     prompt: string;
     outputSchemaJson: S;
-    modelSelection: GeminiModelSelection;
+    modelSelection: ModelSelection;
   }): Effect.fn.Return<S["Type"], TextGenerationError, S["DecodingServices"]> {
-    const geminiSettings = yield* Effect.map(
-      serverSettingsService.getSettings,
-      (settings) => settings.providers.gemini,
-    ).pipe(Effect.catch(() => Effect.undefined));
-
     const runGeminiCommand = Effect.fn("runGeminiJson.runGeminiCommand")(function* () {
-      const binaryPath = resolveGeminiBinaryPath(geminiSettings?.binaryPath);
+      const binaryPath = resolveGeminiBinaryPath(geminiSettings.binaryPath);
       const launchConfig = yield* Effect.tryPromise({
         try: async () => {
           const modelAliasSettings = await writeGeminiModelAliasSettings({
@@ -106,7 +102,7 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
           "--prompt",
           "",
           "--model",
-          resolveApiModelId(modelSelection),
+          resolveGeminiApiModelId(modelSelection.model, modelSelection.options),
           "--output-format",
           "json",
           "--approval-mode",
@@ -114,7 +110,7 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
         ],
         {
           cwd,
-          ...(launchConfig.env ? { env: launchConfig.env } : {}),
+          env: launchConfig.env ? { ...environment, ...launchConfig.env } : environment,
           shell: process.platform === "win32",
           stdin: {
             stream: Stream.encodeText(Stream.make(prompt)),
@@ -220,13 +216,6 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
       includeBranch: input.includeBranch === true,
     });
 
-    if (input.modelSelection.provider !== "gemini") {
-      return yield* new TextGenerationError({
-        operation: "generateCommitMessage",
-        detail: "Invalid model selection.",
-      });
-    }
-
     const generated = yield* runGeminiJson({
       operation: "generateCommitMessage",
       cwd: input.cwd,
@@ -255,13 +244,6 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
       diffPatch: input.diffPatch,
     });
 
-    if (input.modelSelection.provider !== "gemini") {
-      return yield* new TextGenerationError({
-        operation: "generatePrContent",
-        detail: "Invalid model selection.",
-      });
-    }
-
     const generated = yield* runGeminiJson({
       operation: "generatePrContent",
       cwd: input.cwd,
@@ -284,13 +266,6 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
       attachments: input.attachments,
     });
 
-    if (input.modelSelection.provider !== "gemini") {
-      return yield* new TextGenerationError({
-        operation: "generateBranchName",
-        detail: "Invalid model selection.",
-      });
-    }
-
     const generated = yield* runGeminiJson({
       operation: "generateBranchName",
       cwd: input.cwd,
@@ -312,13 +287,6 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
       attachments: input.attachments,
     });
 
-    if (input.modelSelection.provider !== "gemini") {
-      return yield* new TextGenerationError({
-        operation: "generateThreadTitle",
-        detail: "Invalid model selection.",
-      });
-    }
-
     const generated = yield* runGeminiJson({
       operation: "generateThreadTitle",
       cwd: input.cwd,
@@ -339,5 +307,3 @@ const makeGeminiTextGeneration = Effect.gen(function* () {
     generateThreadTitle,
   } satisfies TextGenerationShape;
 });
-
-export const GeminiTextGenerationLive = Layer.effect(TextGeneration, makeGeminiTextGeneration);

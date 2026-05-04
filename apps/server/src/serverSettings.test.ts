@@ -1,5 +1,11 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { DEFAULT_SERVER_SETTINGS, ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ServerSettings,
+  ServerSettingsPatch,
+} from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -53,14 +59,14 @@ it.layer(NodeServices.layer)("server settings", (it) => {
 
         const decoded = decode({
           textGenerationModelSelection: {
-            provider: "codex",
+            provider: ProviderDriverKind.make("codex"),
             model: "gpt-5.4-mini",
             options: { reasoningEffort: "low" },
           },
         });
 
         assert.deepEqual(decoded.textGenerationModelSelection, {
-          provider: "codex",
+          instanceId: ProviderInstanceId.make("codex"),
           model: "gpt-5.4-mini",
           options: [{ id: "reasoningEffort", value: "low" }],
         });
@@ -86,7 +92,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
           instanceId: ProviderInstanceId.make("codex"),
           model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
           options: createModelSelection(
-            "codex",
+            ProviderInstanceId.make("codex"),
             DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
             [
               { id: "reasoningEffort", value: "high" },
@@ -123,10 +129,14 @@ it.layer(NodeServices.layer)("server settings", (it) => {
       });
       assert.deepEqual(
         next.textGenerationModelSelection,
-        createModelSelection("codex", DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model, [
-          { id: "reasoningEffort", value: "high" },
-          { id: "fastMode", value: false },
-        ]),
+        createModelSelection(
+          ProviderInstanceId.make("codex"),
+          DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
+          [
+            { id: "reasoningEffort", value: "high" },
+            { id: "fastMode", value: false },
+          ],
+        ),
       );
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
@@ -140,9 +150,11 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         textGenerationModelSelection: {
           instanceId: ProviderInstanceId.make("claudeAgent"),
           model: "claude-sonnet-4-6",
-          options: createModelSelection("claudeAgent", "claude-sonnet-4-6", [
-            { id: "effort", value: "high" },
-          ]).options!,
+          options: createModelSelection(
+            ProviderInstanceId.make("claudeAgent"),
+            "claude-sonnet-4-6",
+            [{ id: "effort", value: "high" }],
+          ).options!,
         },
       });
 
@@ -152,7 +164,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
         textGenerationModelSelection: {
           instanceId: ProviderInstanceId.make("codex"),
           model: "gpt-5.4",
-          options: createModelSelection("codex", "gpt-5.4", [
+          options: createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
             { id: "reasoningEffort", value: "high" },
           ]).options!,
         },
@@ -164,8 +176,94 @@ it.layer(NodeServices.layer)("server settings", (it) => {
 
       assert.deepEqual(
         next.textGenerationModelSelection,
-        createModelSelection("codex", "gpt-5.4", [{ id: "reasoningEffort", value: "high" }]),
+        createModelSelection(ProviderInstanceId.make("codex"), "gpt-5.4", [
+          { id: "reasoningEffort", value: "high" },
+        ]),
       );
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("preserves custom provider instance text generation selections", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsService;
+
+      const next = yield* serverSettings.updateSettings({
+        providerInstances: {
+          [ProviderInstanceId.make("claude_openrouter")]: {
+            driver: ProviderDriverKind.make("claudeAgent"),
+            enabled: true,
+            config: { customModels: ["openai/gpt-5.5"] },
+          },
+        },
+        textGenerationModelSelection: {
+          instanceId: ProviderInstanceId.make("claude_openrouter"),
+          model: "openai/gpt-5.5",
+        },
+      });
+
+      assert.deepEqual(next.textGenerationModelSelection, {
+        instanceId: ProviderInstanceId.make("claude_openrouter"),
+        model: "openai/gpt-5.5",
+      });
+    }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect(
+    "uses explicit provider instance enabled state over legacy provider enabled state",
+    () =>
+      Effect.gen(function* () {
+        const serverSettings = yield* ServerSettingsService;
+        const instanceId = ProviderInstanceId.make("claude_openrouter");
+
+        const next = yield* serverSettings.updateSettings({
+          providers: {
+            claudeAgent: {
+              enabled: false,
+            },
+          },
+          providerInstances: {
+            [instanceId]: {
+              driver: ProviderDriverKind.make("claudeAgent"),
+              enabled: true,
+              config: { customModels: ["openai/gpt-5.5"] },
+            },
+          },
+          textGenerationModelSelection: {
+            instanceId,
+            model: "openai/gpt-5.5",
+          },
+        });
+
+        assert.deepEqual(next.textGenerationModelSelection, {
+          instanceId,
+          model: "openai/gpt-5.5",
+        });
+      }).pipe(Effect.provide(makeServerSettingsLayer())),
+  );
+
+  it.effect("preserves enabled text generation selections for non-built-in drivers", () =>
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettingsService;
+      const instanceId = ProviderInstanceId.make("openrouter_text");
+
+      const next = yield* serverSettings.updateSettings({
+        providerInstances: {
+          [instanceId]: {
+            driver: ProviderDriverKind.make("openrouter"),
+            enabled: true,
+            config: { customModels: ["openai/gpt-5.5"] },
+          },
+        },
+        textGenerationModelSelection: {
+          instanceId,
+          model: "openai/gpt-5.5",
+        },
+      });
+
+      assert.deepEqual(next.textGenerationModelSelection, {
+        instanceId,
+        model: "openai/gpt-5.5",
+      });
     }).pipe(Effect.provide(makeServerSettingsLayer())),
   );
 
@@ -178,7 +276,7 @@ it.layer(NodeServices.layer)("server settings", (it) => {
           instanceId: ProviderInstanceId.make("codex"),
           model: DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
           options: createModelSelection(
-            "codex",
+            ProviderInstanceId.make("codex"),
             DEFAULT_SERVER_SETTINGS.textGenerationModelSelection.model,
             [
               { id: "reasoningEffort", value: "high" },
@@ -403,7 +501,6 @@ it.layer(NodeServices.layer)("server settings", (it) => {
 
       const raw = yield* fileSystem.readFileString(serverConfig.settingsPath);
       assert.notInclude(raw, "sk-or-secret");
-      // @effect-diagnostics-next-line preferSchemaOverJson:off
       assert.deepEqual(JSON.parse(raw).providerInstances.codex_personal.environment, [
         {
           name: "OPENROUTER_API_KEY",

@@ -528,7 +528,7 @@ describe("resolveThreadStatusPill", () => {
           ...baseThread,
           session: {
             ...baseThread.session,
-            providerName: "cursorCli",
+            provider: ProviderDriverKind.make("cursorCli"),
           },
         },
       }),
@@ -545,7 +545,7 @@ describe("resolveThreadStatusPill", () => {
           lastVisitedAt: "2026-03-09T10:04:00.000Z",
           session: {
             ...baseThread.session,
-            providerName: "opencode",
+            provider: ProviderDriverKind.make("opencode"),
             status: "ready",
             orchestrationStatus: "ready",
           },

@@ -1,5 +1,5 @@
 import {
-  type ProviderKind,
+  type ProviderDriverKind,
   type ProviderOptionDescriptor,
   type ProviderOptionSelection,
   type ScopedThreadRef,
@@ -149,7 +149,7 @@ function getSelectedTraits(
 }
 
 function getTraitsSectionVisibility(input: {
-  provider: ProviderKind;
+  provider: ProviderDriverKind;
   models: ReadonlyArray<ServerProviderModel>;
   model: string | null | undefined;
   prompt: string;
@@ -183,7 +183,7 @@ function getTraitsSectionVisibility(input: {
 }
 
 export function shouldRenderTraitsControls(input: {
-  provider: ProviderKind;
+  provider: ProviderDriverKind;
   models: ReadonlyArray<ServerProviderModel>;
   model: string | null | undefined;
   prompt: string;

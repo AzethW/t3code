@@ -20,8 +20,7 @@ import {
   ProviderInstanceId,
   type ProviderDriverKind,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
+import { Effect, Layer } from "effect";
 
 import { ProviderUnsupportedError } from "../Errors.ts";
 import { ProviderInstanceRegistry } from "../Services/ProviderInstanceRegistry.ts";
@@ -29,31 +28,22 @@ import {
   ProviderAdapterRegistry,
   type ProviderAdapterRegistryShape,
 } from "../Services/ProviderAdapterRegistry.ts";
-import { ClaudeAdapter } from "../Services/ClaudeAdapter.ts";
-import { CodexAdapter } from "../Services/CodexAdapter.ts";
-import { CursorAdapter } from "../Services/CursorAdapter.ts";
-import { GeminiAdapter } from "../Services/GeminiAdapter.ts";
-import { OpenCodeAdapter } from "../Services/OpenCodeAdapter.ts";
-import { createBuiltInAdapterList } from "../builtInProviderCatalog.ts";
 
 const makeProviderAdapterRegistry = Effect.fn("makeProviderAdapterRegistry")(function* () {
   const registry = yield* ProviderInstanceRegistry;
 
-const makeProviderAdapterRegistry = Effect.fn("makeProviderAdapterRegistry")(function* (
-  options?: ProviderAdapterRegistryLiveOptions,
-) {
-  const cursorAdapterOption = yield* Effect.serviceOption(CursorAdapter);
-  const adapters =
-    options?.adapters !== undefined
-      ? options.adapters
-      : createBuiltInAdapterList({
-          codex: yield* CodexAdapter,
-          claudeAgent: yield* ClaudeAdapter,
-          gemini: yield* GeminiAdapter,
-          opencode: yield* OpenCodeAdapter,
-          ...(cursorAdapterOption._tag === "Some" ? { cursor: cursorAdapterOption.value } : {}),
-        });
-  const byProvider = new Map(adapters.map((adapter) => [adapter.provider, adapter]));
+  const getByInstance: ProviderAdapterRegistryShape["getByInstance"] = (instanceId) =>
+    registry.getInstance(instanceId).pipe(
+      Effect.flatMap((instance) =>
+        instance === undefined
+          ? Effect.fail(
+              new ProviderUnsupportedError({
+                provider: instanceId,
+              }),
+            )
+          : Effect.succeed(instance.adapter),
+      ),
+    );
 
   const getInstanceInfo: ProviderAdapterRegistryShape["getInstanceInfo"] = (instanceId) =>
     registry.getInstance(instanceId).pipe(

@@ -8,6 +8,7 @@ import {
   TurnId,
   type OrchestrationEvent,
   ProviderInstanceId,
+  type OrchestrationReadModel,
 } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Effect from "effect/Effect";
@@ -177,13 +178,6 @@ describe("OrchestrationEngine", () => {
               return projectionSnapshot;
             }),
           getShellSnapshot: () =>
-            Effect.succeed({
-              snapshotSequence: projectionSnapshot.snapshotSequence,
-              projects: [],
-              threads: [],
-              updatedAt: projectionSnapshot.updatedAt,
-            }),
-          getArchivedShellSnapshot: () =>
             Effect.succeed({
               snapshotSequence: projectionSnapshot.snapshotSequence,
               projects: [],

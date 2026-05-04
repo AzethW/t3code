@@ -65,24 +65,6 @@ function mergeModelSelectionOptionsById(input: {
   return [...merged.entries()].map(([id, value]) => ({ id, value }));
 }
 
-function mergeModelSelectionOptionsById(input: {
-  current: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> | undefined;
-  patch: ReadonlyArray<{ readonly id: string; readonly value: string | boolean }> | undefined;
-}): Array<{ id: string; value: string | boolean }> | undefined {
-  if (input.patch === undefined) {
-    return input.current ? [...input.current] : undefined;
-  }
-  if (input.patch.length === 0) {
-    return undefined;
-  }
-
-  const merged = new Map((input.current ?? []).map((selection) => [selection.id, selection.value]));
-  for (const selection of input.patch) {
-    merged.set(selection.id, selection.value);
-  }
-  return [...merged.entries()].map(([id, value]) => ({ id, value }));
-}
-
 /**
  * Applies a server settings patch while treating textGenerationModelSelection as
  * replace-on-provider/model updates. This prevents stale nested options from
@@ -94,11 +76,18 @@ export function applyServerSettingsPatch(
 ): ServerSettings {
   const selectionPatch = patch.textGenerationModelSelection;
   const next = deepMerge(current, patch);
+  const nextWithReplacements =
+    patch.providerInstances !== undefined
+      ? {
+          ...next,
+          providerInstances: patch.providerInstances,
+        }
+      : next;
   if (!selectionPatch) {
-    return next;
+    return nextWithReplacements;
   }
 
-  const provider = selectionPatch.provider ?? current.textGenerationModelSelection.provider;
+  const instanceId = selectionPatch.instanceId ?? current.textGenerationModelSelection.instanceId;
   const model = selectionPatch.model ?? current.textGenerationModelSelection.model;
   const options = shouldReplaceTextGenerationModelSelection(selectionPatch)
     ? selectionPatch.options
@@ -108,7 +97,7 @@ export function applyServerSettingsPatch(
       });
 
   return {
-    ...next,
-    textGenerationModelSelection: createModelSelection(provider, model, options),
+    ...nextWithReplacements,
+    textGenerationModelSelection: createModelSelection(instanceId, model, options),
   };
 }

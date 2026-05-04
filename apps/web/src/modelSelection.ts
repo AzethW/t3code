@@ -1,25 +1,27 @@
 import {
+  DEFAULT_GIT_TEXT_GENERATION_MODEL,
   DEFAULT_GIT_TEXT_GENERATION_MODEL_BY_PROVIDER,
+  defaultInstanceIdForDriver,
   type ModelSelection,
-  type ProviderKind,
-  type ProviderOptionSelection,
+  ProviderDriverKind,
+  ProviderInstanceId,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   createModelSelection,
   normalizeModelSlug,
   resolveSelectableModel,
 } from "@t3tools/shared/model";
-
 import { getComposerProviderState } from "./components/chat/composerProviderState";
-import { type ModelEsque } from "./components/chat/providerIconUtils";
-import { formatAppModelOptionName } from "./providerModelNames";
+import { UnifiedSettings } from "@t3tools/contracts/settings";
 import {
   getDefaultServerModel,
   getProviderModels,
   resolveSelectableProvider,
 } from "./providerModels";
+import { ModelEsque } from "./components/chat/providerIconUtils";
+import { type ProviderInstanceEntry, deriveProviderInstanceEntries } from "./providerInstances";
+import { sortModelsForProviderInstance } from "./modelOrdering";
 
 const MAX_CUSTOM_MODEL_COUNT = 32;
 export const MAX_CUSTOM_MODEL_LENGTH = 256;
@@ -73,43 +75,16 @@ export interface AppModelOption {
   isCustom: boolean;
 }
 
-const PROVIDER_CUSTOM_MODEL_CONFIG: Record<ProviderKind, ProviderCustomModelConfig> = {
-  codex: {
-    provider: "codex",
-    title: "Codex",
-    description: "Save additional Codex model slugs for the picker and `/model` command.",
-    placeholder: "your-codex-model-slug",
-    example: "gpt-6.7-codex-ultra-preview",
-  },
-  claudeAgent: {
-    provider: "claudeAgent",
-    title: "Claude",
-    description: "Save additional Claude model slugs for the picker and `/model` command.",
-    placeholder: "your-claude-model-slug",
-    example: "claude-sonnet-5-0",
-  },
-  gemini: {
-    provider: "gemini",
-    title: "Gemini",
-    description: "Save additional Gemini model ids for the picker and `/model` command.",
-    placeholder: "your-gemini-model-id",
-    example: "gemini-model-id-from-cli",
-  },
-  cursor: {
-    provider: "cursor",
-    title: "Cursor",
-    description: "Save additional Cursor model slugs for the picker and `/model` command.",
-    placeholder: "your-cursor-model-slug",
-    example: "claude-sonnet-4-6",
-  },
-  opencode: {
-    provider: "opencode",
-    title: "OpenCode",
-    description: "Save additional OpenCode model slugs in `provider/model` format.",
-    placeholder: "openai/gpt-5",
-    example: "anthropic/claude-sonnet-4-5-20250929",
-  },
-};
+function toAppModelOption(model: ServerProvider["models"][number]): AppModelOption {
+  const option: AppModelOption = {
+    slug: model.slug,
+    name: model.name,
+    isCustom: model.isCustom,
+  };
+  if (model.shortName) option.shortName = model.shortName;
+  if (model.subProvider) option.subProvider = model.subProvider;
+  return option;
+}
 
 function readInstanceModelPreferences(
   settings: UnifiedSettings,
@@ -135,14 +110,6 @@ function applyInstanceModelPreferences(
     options.filter((option) => option.isCustom || !hiddenModels.has(option.slug)),
     { modelOrder: preferences.modelOrder },
   );
-}
-
-export function buildModelSelection(input: {
-  provider: ProviderKind;
-  model: string;
-  options?: ReadonlyArray<ProviderOptionSelection> | null;
-}): ModelSelection {
-  return createModelSelection(input.provider, input.model, input.options);
 }
 
 export function normalizeCustomModelSlugs(
@@ -180,20 +147,7 @@ export function getAppModelOptions(
   provider: ProviderDriverKind,
   _selectedModel?: string | null,
 ): AppModelOption[] {
-  const options: AppModelOption[] = getProviderModels(providers, provider).map((model) => {
-    const option: AppModelOption = {
-      slug: model.slug,
-      name: model.name,
-      isCustom: model.isCustom,
-    };
-    if (model.shortName) {
-      option.shortName = model.shortName;
-    }
-    if (model.subProvider) {
-      option.subProvider = model.subProvider;
-    }
-    return option;
-  });
+  const options: AppModelOption[] = getProviderModels(providers, provider).map(toAppModelOption);
   const seen = new Set(options.map((option) => option.slug));
   const builtInModelSlugs = new Set(
     getProviderModels(providers, provider)
@@ -215,25 +169,47 @@ export function getAppModelOptions(
     seen.add(slug);
     options.push({
       slug,
-      name: formatAppModelOptionName(provider, slug),
+      name: slug,
       isCustom: true,
     });
   }
 
-  const normalizedSelectedModel = normalizeModelSlug(selectedModel, provider);
-  const selectedModelMatchesExistingName =
-    typeof trimmedSelectedModel === "string" &&
-    options.some((option) => option.name.toLowerCase() === trimmedSelectedModel);
-  if (
-    normalizedSelectedModel &&
-    !seen.has(normalizedSelectedModel) &&
-    !selectedModelMatchesExistingName
-  ) {
-    options.push({
-      slug: normalizedSelectedModel,
-      name: formatAppModelOptionName(provider, normalizedSelectedModel),
-      isCustom: true,
-    });
+  return applyInstanceModelPreferences(
+    options,
+    readInstanceModelPreferences(settings, defaultInstanceId),
+  );
+}
+
+/**
+ * Instance-scoped variant of {@link getAppModelOptions}. Built-in models
+ * come from the instance's own `entry.models` snapshot (rather than the
+ * first-matching-kind fallback in `getProviderModels`), so each custom
+ * instance gets the precise model list its driver reported. Custom model
+ * slugs come from the instance's own `providerInstances[id].config.customModels`
+ * when present, falling back to the legacy per-kind
+ * `settings.providers[driverKind].customModels` bucket for default
+ * instances only. This keeps two instances of the same kind from leaking
+ * custom slugs into each other.
+ */
+export function getAppModelOptionsForInstance(
+  settings: UnifiedSettings,
+  entry: ProviderInstanceEntry,
+): AppModelOption[] {
+  const options: AppModelOption[] = entry.models.map(toAppModelOption);
+  const seen = new Set(options.map((option) => option.slug));
+  const builtInModelSlugs = new Set(
+    entry.models.filter((model) => !model.isCustom).map((model) => model.slug),
+  );
+
+  const customModels = readInstanceCustomModels(settings, entry.instanceId, entry.driverKind);
+  const normalizer = entry.driverKind;
+  for (const slug of normalizeCustomModelSlugs(customModels, builtInModelSlugs, normalizer)) {
+    if (seen.has(slug)) {
+      continue;
+    }
+
+    seen.add(slug);
+    options.push({ slug, name: slug, isCustom: true });
   }
 
   return applyInstanceModelPreferences(
@@ -260,41 +236,37 @@ export function resolveAppModelSelectionForInstance(
   instanceId: ProviderInstanceId,
   settings: UnifiedSettings,
   providers: ReadonlyArray<ServerProvider>,
-  selectedProvider?: ProviderKind | null,
-  selectedModel?: string | null,
-): Record<ProviderKind, ReadonlyArray<ModelEsque>> {
-  return {
-    codex: getAppModelOptions(
-      settings,
-      providers,
-      "codex",
-      selectedProvider === "codex" ? selectedModel : undefined,
-    ),
-    claudeAgent: getAppModelOptions(
-      settings,
-      providers,
-      "claudeAgent",
-      selectedProvider === "claudeAgent" ? selectedModel : undefined,
-    ),
-    gemini: getAppModelOptions(
-      settings,
-      providers,
-      "gemini",
-      selectedProvider === "gemini" ? selectedModel : undefined,
-    ),
-    cursor: getAppModelOptions(
-      settings,
-      providers,
-      "cursor",
-      selectedProvider === "cursor" ? selectedModel : undefined,
-    ),
-    opencode: getAppModelOptions(
-      settings,
-      providers,
-      "opencode",
-      selectedProvider === "opencode" ? selectedModel : undefined,
-    ),
-  };
+  selectedModel: string | null | undefined,
+): string | null {
+  const entry = deriveProviderInstanceEntries(providers).find(
+    (candidate) => candidate.instanceId === instanceId,
+  );
+  if (!entry) return null;
+  const options = getAppModelOptionsForInstance(settings, entry);
+  return (
+    resolveSelectableModel(entry.driverKind, selectedModel, options) ??
+    options[0]?.slug ??
+    entry.models[0]?.slug ??
+    null
+  );
+}
+
+/**
+ * Instance-keyed model options map. Each configured instance gets its own
+ * option list so the model picker can show the same driver's built-in and
+ * custom instances side by side without collapsing them.
+ */
+export function getCustomModelOptionsByInstance(
+  settings: UnifiedSettings,
+  providers: ReadonlyArray<ServerProvider>,
+  _selectedInstanceId?: ProviderInstanceId | null,
+  _selectedModel?: string | null,
+): ReadonlyMap<ProviderInstanceId, ReadonlyArray<ModelEsque>> {
+  const out = new Map<ProviderInstanceId, ReadonlyArray<ModelEsque>>();
+  for (const entry of deriveProviderInstanceEntries(providers)) {
+    out.set(entry.instanceId, getAppModelOptionsForInstance(settings, entry));
+  }
+  return out;
 }
 
 export function resolveAppModelSelectionState(
@@ -337,15 +309,17 @@ export function resolveAppModelSelectionState(
   const provider = resolveSelectableProvider(providers, null);
   const keptSelectedProvider = false;
 
-  const selectedModel = provider === selection.provider ? selection.model : null;
+  // When the provider changed due to fallback (e.g. selected provider was disabled),
+  // don't carry over the old provider's model — use the fallback provider's default.
+  const selectedModel = keptSelectedProvider ? selection.model : null;
   const model = resolveAppModelSelection(provider, settings, providers, selectedModel);
   const { modelOptionsForDispatch } = getComposerProviderState({
     provider,
     model,
     models: getProviderModels(providers, provider),
     prompt: "",
-    modelOptions: provider === selection.provider ? selection.options : undefined,
+    modelOptions: keptSelectedProvider ? selection.options : undefined,
   });
 
-  return createModelSelection(provider, model, modelOptionsForDispatch);
+  return createModelSelection(defaultInstanceIdForDriver(provider), model, modelOptionsForDispatch);
 }

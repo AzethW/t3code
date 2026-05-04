@@ -246,6 +246,23 @@ export class WsTransport {
         createWsRpcProtocolLayer(this.url, {
           ...this.lifecycleHandlers,
           isActive: () => !this.disposed && this.activeSessionId === sessionId,
+          isCloseIntentional: () =>
+            this.disposed ||
+            this.intentionalCloseDepth > 0 ||
+            this.lifecycleHandlers?.isCloseIntentional?.() === true,
+          onHeartbeatPong: () => {
+            this.lastHeartbeatPongAt = Date.now();
+            this.lifecycleHandlers?.onHeartbeatPong?.();
+          },
+          onRequestStart: (info) => {
+            this.lifecycleHandlers?.onRequestStart?.(info);
+            if (!info.stream) {
+              return;
+            }
+            for (const listener of this.streamRequestStartListeners) {
+              listener(info);
+            }
+          },
         }),
         ClientTracingLive,
       ),

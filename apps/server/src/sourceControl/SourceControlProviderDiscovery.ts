@@ -3,8 +3,7 @@ import type {
   SourceControlProviderDiscoveryItem,
   SourceControlProviderKind,
 } from "@t3tools/contracts";
-import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import { Effect, Option } from "effect";
 
 import type * as VcsProcess from "../vcs/VcsProcess.ts";
 
@@ -139,7 +138,7 @@ function probeCli(input: {
       cwd: input.cwd,
       timeoutMs: 5_000,
       maxOutputBytes: 8_000,
-      appendTruncationMarker: true,
+      truncateOutputAtMaxBytes: true,
     })
     .pipe(
       Effect.map(
@@ -216,7 +215,7 @@ export function probeSourceControlProvider(input: {
           allowNonZeroExit: true,
           timeoutMs: 5_000,
           maxOutputBytes: 8_000,
-          appendTruncationMarker: true,
+          truncateOutputAtMaxBytes: true,
         })
         .pipe(
           Effect.map(

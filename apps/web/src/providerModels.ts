@@ -1,30 +1,31 @@
 import {
   DEFAULT_MODEL,
   DEFAULT_MODEL_BY_PROVIDER,
+  defaultInstanceIdForDriver,
+  ProviderDriverKind,
   type ModelCapabilities,
   type ProviderInstanceId,
   type ServerProvider,
   type ServerProviderModel,
 } from "@t3tools/contracts";
 import {
-  EMPTY_MODEL_CAPABILITIES,
+  createModelCapabilities,
   geminiCapabilitiesForModel,
   normalizeModelSlug,
 } from "@t3tools/shared/model";
 
-export function formatProviderKindLabel(provider: ProviderKind): string {
+const EMPTY_CAPABILITIES: ModelCapabilities = createModelCapabilities({
+  optionDescriptors: [],
+});
+const DEFAULT_DRIVER_KIND = ProviderDriverKind.make("codex");
+
+export function formatProviderDriverKindLabel(provider: ProviderDriverKind): string {
   return provider
     .replace(/([a-z])([A-Z])/g, "$1 $2")
     .replace(/[_-]+/g, " ")
     .trim()
     .replace(/\b\w/g, (char) => char.toUpperCase());
 }
-
-function hasDeclaredCapabilities(capabilities: ModelCapabilities): boolean {
-  return (capabilities.optionDescriptors?.length ?? 0) > 0;
-}
-
-const EMPTY_CAPABILITIES: ModelCapabilities = EMPTY_MODEL_CAPABILITIES;
 
 export function getProviderModels(
   providers: ReadonlyArray<ServerProvider>,
@@ -56,21 +57,6 @@ export function getProviderInteractionModeToggle(
   return getProviderSnapshot(providers, provider)?.showInteractionModeToggle ?? true;
 }
 
-export function getProviderDisplayName(
-  providers: ReadonlyArray<ServerProvider>,
-  provider: ProviderKind,
-): string {
-  const snapshot = getProviderSnapshot(providers, provider);
-  return snapshot?.displayName?.trim() || formatProviderKindLabel(provider);
-}
-
-export function getProviderInteractionModeToggle(
-  providers: ReadonlyArray<ServerProvider>,
-  provider: ProviderKind,
-): boolean {
-  return getProviderSnapshot(providers, provider)?.showInteractionModeToggle ?? true;
-}
-
 export function isProviderEnabled(
   providers: ReadonlyArray<ServerProvider>,
   provider: ProviderDriverKind,
@@ -98,21 +84,15 @@ export function resolveSelectableProvider(
 export function getProviderModelCapabilities(
   models: ReadonlyArray<ServerProviderModel>,
   model: string | null | undefined,
-  provider: ProviderDriverKind,
+  provider: ProviderDriverKind | string,
 ): ModelCapabilities {
-  const slug = normalizeModelSlug(model, provider);
-  if (!slug) {
-    return EMPTY_CAPABILITIES;
+  const driver = typeof provider === "string" ? ProviderDriverKind.make(provider) : provider;
+  const slug = normalizeModelSlug(model, driver);
+  const discovered = models.find((candidate) => candidate.slug === slug)?.capabilities;
+  if (driver === ProviderDriverKind.make("gemini")) {
+    return geminiCapabilitiesForModel(slug, discovered ?? EMPTY_CAPABILITIES);
   }
-
-  const capabilities = models.find((candidate) => candidate.slug === slug)?.capabilities;
-  if (provider === "gemini") {
-    return capabilities && hasDeclaredCapabilities(capabilities)
-      ? capabilities
-      : geminiCapabilitiesForModel(slug, capabilities ?? EMPTY_CAPABILITIES);
-  }
-
-  return capabilities ?? EMPTY_CAPABILITIES;
+  return discovered ?? EMPTY_CAPABILITIES;
 }
 
 export function getDefaultServerModel(

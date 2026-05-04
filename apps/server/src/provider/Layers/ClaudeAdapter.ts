@@ -59,7 +59,7 @@ import {
   Exit,
   FileSystem,
   Fiber,
-  Layer,
+  Path,
   Queue,
   Random,
   Ref,
@@ -68,7 +68,7 @@ import {
 
 import { resolveAttachmentPath } from "../../attachmentStore.ts";
 import { ServerConfig } from "../../config.ts";
-import { ServerSettingsService } from "../../serverSettings.ts";
+import { makeClaudeEnvironment } from "../Drivers/ClaudeHome.ts";
 import {
   getClaudeModelCapabilities,
   normalizeClaudeCliEffort,
@@ -598,7 +598,7 @@ function buildPromptText(
   boundInstanceId: ProviderInstanceId,
 ): string {
   const rawEffort =
-    input.modelSelection?.provider === "claudeAgent"
+    input.modelSelection?.instanceId === boundInstanceId
       ? getModelSelectionStringOptionValue(input.modelSelection, "effort")
       : null;
   const claudeModel =
