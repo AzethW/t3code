@@ -62,7 +62,6 @@
   },
   "devDependencies": {
     "@effect/language-service": "catalog:",
-    "@oxlint/plugins": "^1.63.0",
     "@types/node": "catalog:",
     "oxfmt": "^0.40.0",
     "oxlint": "^1.63.0",
