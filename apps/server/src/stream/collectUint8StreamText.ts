@@ -1,5 +1,4 @@
-import * as Effect from "effect/Effect";
-import * as Stream from "effect/Stream";
+import { Effect, Stream } from "effect";
 
 export interface CollectedUint8StreamText {
   readonly text: string;
@@ -8,7 +7,7 @@ export interface CollectedUint8StreamText {
 }
 
 interface CollectState {
-  chunks: Uint8Array[];
+  readonly text: string;
   readonly bytes: number;
   readonly truncated: boolean;
 }
@@ -18,21 +17,18 @@ export const collectUint8StreamText = <E>(input: {
   readonly maxBytes?: number | undefined;
   readonly truncatedMarker?: string | null | undefined;
 }): Effect.Effect<CollectedUint8StreamText, E> => {
+  const decoder = new TextDecoder();
   const maxBytes = input.maxBytes ?? Number.POSITIVE_INFINITY;
   const truncatedMarker = input.truncatedMarker ?? "";
 
   return input.stream.pipe(
     Stream.runFold(
       (): CollectState => ({
-        chunks: [],
+        text: "",
         bytes: 0,
         truncated: false,
       }),
       (state, chunk): CollectState => {
-        /*
-         * keep draining after truncation so the child process can exit normally.
-         * its a know issue that on windows killing after the output cap can force an expensive taskkill operation and hurt performance
-         */
         if (state.truncated) {
           return state;
         }
@@ -41,30 +37,30 @@ export const collectUint8StreamText = <E>(input: {
         if (remainingBytes <= 0) {
           return {
             ...state,
+            text: `${state.text}${truncatedMarker}`,
             truncated: true,
           };
         }
 
         const nextChunk =
           chunk.byteLength > remainingBytes ? chunk.slice(0, remainingBytes) : chunk;
-        state.chunks.push(nextChunk);
+        const text = `${state.text}${decoder.decode(nextChunk, { stream: true })}`;
         const bytes = state.bytes + nextChunk.byteLength;
         const truncated = chunk.byteLength > remainingBytes;
 
         return {
-          chunks: state.chunks,
+          text: truncated ? `${text}${truncatedMarker}` : text,
           bytes,
           truncated,
         };
       },
     ),
-    Effect.map((state): CollectedUint8StreamText => {
-      const text = Buffer.concat(state.chunks, state.bytes).toString("utf8");
-      return {
-        text: state.truncated && truncatedMarker.length > 0 ? `${text}${truncatedMarker}` : text,
+    Effect.map(
+      (state): CollectedUint8StreamText => ({
+        text: state.truncated ? state.text : `${state.text}${decoder.decode()}`,
         bytes: state.bytes,
         truncated: state.truncated,
-      };
-    }),
+      }),
+    ),
   );
 };

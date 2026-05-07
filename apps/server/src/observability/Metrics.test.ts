@@ -1,6 +1,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { Effect, Metric } from "effect";
+import { Duration, Effect, Fiber, Metric } from "effect";
+import { TestClock } from "effect/testing";
 
 import { withMetrics } from "./Metrics.ts";
 

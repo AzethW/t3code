@@ -532,7 +532,7 @@ const createTrace2Monitor = Effect.fn("createTrace2Monitor")(function* (
   };
 });
 
-const collectOutput = Effect.fn("collectOutput")(function* <E>(
+const collectOutput = Effect.fnUntraced(function* <E>(
   input: Pick<GitVcsDriver.ExecuteGitInput, "operation" | "cwd" | "args">,
   stream: Stream.Stream<Uint8Array, E>,
   maxOutputBytes: number,
@@ -566,7 +566,7 @@ const collectOutput = Effect.fn("collectOutput")(function* <E>(
   });
 
   const processChunk = Effect.fnUntraced(function* (chunk: Uint8Array) {
-    if (appendTruncationMarker && truncated) {
+    if (truncateOutputAtMaxBytes && truncated) {
       return;
     }
     const nextBytes = bytes + chunk.byteLength;
@@ -606,21 +606,14 @@ const collectOutput = Effect.fn("collectOutput")(function* <E>(
   };
 });
 
-export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* (options?: {
-  executeOverride?: GitVcsDriver.GitVcsDriverShape["execute"];
-}) {
+export const makeGitVcsDriverCore = Effect.fn("makeGitVcsDriverCore")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const { worktreesDir } = yield* ServerConfig;
 
-  let executeRaw: GitVcsDriver.GitVcsDriverShape["execute"];
-
-  if (options?.executeOverride) {
-    executeRaw = options.executeOverride;
-  } else {
-    const commandSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-    executeRaw = Effect.fnUntraced(function* (input) {
+  const executeRaw: GitVcsDriver.GitVcsDriverShape["execute"] = Effect.fnUntraced(
+    function* (input) {
       const commandInput = {
         ...input,
         args: [...input.args],
