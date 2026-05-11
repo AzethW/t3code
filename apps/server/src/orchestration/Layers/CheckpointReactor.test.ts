@@ -503,7 +503,7 @@ describe("CheckpointReactor", () => {
       type: "turn.completed",
       eventId: EventId.make("evt-turn-completed-refresh-local-status"),
       provider: ProviderDriverKind.make("codex"),
-      createdAt: new Date().toISOString(),
+      createdAt: "2026-01-01T00:00:00.000Z",
       threadId: ThreadId.make("thread-1"),
       turnId: asTurnId("turn-refresh-local-status"),
       payload: { state: "completed" },
@@ -615,7 +615,7 @@ describe("CheckpointReactor", () => {
       type: "turn.started",
       eventId: EventId.make("evt-turn-started-claude-1"),
       provider: ProviderDriverKind.make("claudeAgent"),
-      createdAt: new Date().toISOString(),
+      createdAt: "2026-01-01T00:00:00.000Z",
       threadId: ThreadId.make("thread-1"),
       turnId: asTurnId("turn-claude-1"),
     });
@@ -629,7 +629,7 @@ describe("CheckpointReactor", () => {
       type: "turn.completed",
       eventId: EventId.make("evt-turn-completed-claude-1"),
       provider: ProviderDriverKind.make("claudeAgent"),
-      createdAt: new Date().toISOString(),
+      createdAt: "2026-01-01T00:00:00.000Z",
       threadId: ThreadId.make("thread-1"),
       turnId: asTurnId("turn-claude-1"),
       payload: { state: "completed" },
@@ -967,7 +967,7 @@ describe("CheckpointReactor", () => {
 
   it("executes provider revert and emits thread.reverted for claude sessions", async () => {
     const harness = await createHarness({ providerName: ProviderDriverKind.make("claudeAgent") });
-    const createdAt = new Date().toISOString();
+    const createdAt = "2026-01-01T00:00:00.000Z";
 
     await Effect.runPromise(
       harness.engine.dispatch({
