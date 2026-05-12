@@ -96,5 +96,6 @@
   "trustedDependencies": [
     "node-pty",
     "electron"
-  ]
+  ],
+  "version": "0.0.24-nightly.20260512"
 }
