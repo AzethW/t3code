@@ -94,5 +94,6 @@
   "trustedDependencies": [
     "node-pty",
     "electron"
-  ]
+  ],
+  "version": "0.0.22-local.20260510.88137f5b233c"
 }
